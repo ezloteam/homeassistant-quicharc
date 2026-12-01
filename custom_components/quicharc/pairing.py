@@ -28,6 +28,7 @@ from .otel import AnySpan, SpanContext, Telemetry, child_span
 from .otel.metrics import PAIRING_OUTCOMES
 from .otel.trace import run_span
 from .tokens import (
+    SERVICE_TOKEN_LIFETIME,
     TokenError,
     async_mint_device_token,
     async_mint_service_token,
@@ -195,7 +196,7 @@ class PairingManager:
         entry = self._runtime.entry
         owner = entry.data.get(CONF_EZLO_USER_UUID)
         auto = bool(
-            entry.options.get(CONF_AUTO_APPROVE_OWNER, True)
+            entry.options.get(CONF_AUTO_APPROVE_OWNER, False)
             and owner
             and data.get("ezlo_user_uuid") == owner
             and entry.data.get(CONF_HA_USER_ID)
@@ -444,6 +445,31 @@ class PairingManager:
             self._runtime.async_save()
 
     @callback
+    def async_rotate_long_lived_service_tokens(self) -> None:
+        """Delete service tokens that outlive SERVICE_TOKEN_LIFETIME, or that
+        device sync no longer allows.
+
+        Before 0.2.20 service tokens lasted ten years. The service asks for a
+        new token when Home Assistant rejects the old one, and gets one with
+        the current lifetime if device sync is still on.
+        """
+        tokens = self._runtime.data["service_tokens"]
+        for service, token_id in list(tokens.items()):
+            token = self._hass.auth.async_get_refresh_token(token_id)
+            if token is None:
+                del tokens[service]
+                continue
+            if (
+                token.access_token_expiration <= SERVICE_TOKEN_LIFETIME
+                and self._runtime.device_sync_allowed
+            ):
+                continue
+            _LOGGER.info("Replacing the long-lived Home Assistant token of %s", service)
+            remove_token(self._hass, token_id)
+            del tokens[service]
+        self._runtime.async_save()
+
+    @callback
     def async_remove_all_tokens(self) -> None:
         """Delete every Home Assistant token this integration created."""
         for device_id, device in list(self.devices.items()):
@@ -521,6 +547,14 @@ class PairingManager:
             return await self._async_refuse_token(request_id, "refused")
         if data.get("ezlo_user_uuid") != entry.data.get(CONF_EZLO_USER_UUID):
             _LOGGER.warning("Refusing %s a token for a different Ezlo user", service)
+            return await self._async_refuse_token(request_id, "refused")
+        allowed = await self._runtime.async_service_token_allowed(service)
+        if allowed is None:
+            return await self._async_refuse_token(request_id, "unavailable")
+        if not allowed:
+            _LOGGER.warning(
+                "Refusing %s a token: Ezlo device sync isn't turned on here", service
+            )
             return await self._async_refuse_token(request_id, "refused")
         try:
             with child_span(

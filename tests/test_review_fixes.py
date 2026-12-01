@@ -1,0 +1,246 @@
+"""Findings of the QuicHarc vs HARC gap review (2026-12-01).
+
+S1: pairing the owner's devices without asking is off unless chosen.
+S3: service tokens need device sync turned on here, a current enrollment,
+    and last 30 days; ten-year tokens from before are replaced.
+R7: a staged HTTP change is promoted even when the entry can't set up.
+S13: removing the integration deletes the home key (tested in test_init).
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+import time
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from custom_components.quicharc.const import (
+    CONF_AUTO_APPROVE_OWNER,
+    CONF_ENVIRONMENT,
+    CONF_EZLO_USER_UUID,
+    CONF_HA_USER_ID,
+    DOMAIN,
+    ENVIRONMENTS,
+)
+from homeassistant.auth.models import TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
+
+from .harness import AiohttpClientMocker, MockConfigEntry
+from .test_init import (  # noqa: F401  (fixtures)
+    API,
+    DEVICE_SYNC_ENROLLMENT,
+    HOME_ID,
+    OWNER,
+    _allow_device_sync,
+    _data_dir,
+    _emit,
+    _requests,
+    _wait_for,
+    entry_minor_version,
+    entry_options,
+    mock_service,
+    setup_entry,
+)
+
+SERVICE = "integrations-homeassistant"
+
+
+def _token_answers(hass: HomeAssistant) -> list[dict]:
+    return [
+        r["params"]
+        for r in _requests(_data_dir(hass))
+        if r["method"] == "peer.send_token"
+    ]
+
+
+async def _request_token(hass: HomeAssistant, entry, request_id: str) -> dict:
+    await _emit(
+        entry,
+        "token_request",
+        {"request_id": request_id, "service": SERVICE, "ezlo_user_uuid": OWNER},
+    )
+    await _wait_for(
+        lambda: any(a["request_id"] == request_id for a in _token_answers(hass))
+    )
+    return next(a for a in _token_answers(hass) if a["request_id"] == request_id)
+
+
+# S1 ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("entry_options", [{"web_access": False}])
+async def test_owner_device_waits_for_approval_by_default(
+    hass: HomeAssistant, setup_entry
+) -> None:
+    """Without the option chosen, even the owner's device asks first."""
+    await _emit(
+        setup_entry,
+        "pairing_request",
+        {"device_id": "dev-1", "device_name": "Mine", "ezlo_user_uuid": OWNER},
+    )
+    await _wait_for(lambda: "dev-1" in setup_entry.runtime_data.pairing.pending)
+    assert "dev-1" not in setup_entry.runtime_data.pairing.devices
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "pairing_dev-1") is not None
+
+
+@pytest.mark.parametrize(
+    ("entry_minor_version", "entry_options", "notified"),
+    [
+        (2, {"web_access": False, CONF_AUTO_APPROVE_OWNER: True}, True),
+        (2, {"web_access": False}, True),
+        (2, {"web_access": False, CONF_AUTO_APPROVE_OWNER: False}, False),
+    ],
+    ids=["on", "missing", "off"],
+)
+async def test_existing_entries_turn_auto_approval_off(
+    hass: HomeAssistant, setup_entry, notified: bool
+) -> None:
+    """Entries before 1.3 move to off; the owner is told if it was on."""
+    assert setup_entry.minor_version == 3
+    assert setup_entry.options[CONF_AUTO_APPROVE_OWNER] is False
+    notifications = persistent_notification._async_get_or_create_notifications(hass)
+    assert (f"{DOMAIN}_auto_approve_off" in notifications) is notified
+
+
+# S3 ------------------------------------------------------------------------
+
+
+async def test_service_token_refused_without_device_sync(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """No token unless device sync was turned on in Home Assistant."""
+    mock_service.enrollments.append(DEVICE_SYNC_ENROLLMENT)
+    answer = await _request_token(hass, setup_entry, "t-1")
+    assert answer == {"request_id": "t-1", "error": "refused"}
+    assert SERVICE not in setup_entry.runtime_data.data["service_tokens"]
+
+
+async def test_service_token_refused_without_enrollment(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """Turned on here but no longer enrolled in the cloud: no token."""
+    setup_entry.runtime_data.data["device_sync_allowed"] = True
+    answer = await _request_token(hass, setup_entry, "t-1")
+    assert answer == {"request_id": "t-1", "error": "refused"}
+
+
+async def test_service_token_lasts_thirty_days(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """A delivered service token expires after SERVICE_TOKEN_LIFETIME."""
+    _allow_device_sync(setup_entry, mock_service)
+    answer = await _request_token(hass, setup_entry, "t-1")
+    refresh = hass.auth.async_validate_access_token(answer["token"]["access_token"])
+    assert refresh is not None
+    assert refresh.access_token_expiration == timedelta(days=30)
+
+
+async def test_ten_year_service_token_is_replaced(
+    hass: HomeAssistant, setup_entry, hass_admin_user
+) -> None:
+    """A token minted with the old ten-year lifetime is deleted at start."""
+    runtime = setup_entry.runtime_data
+    runtime.data["device_sync_allowed"] = True
+    old = await hass.auth.async_create_refresh_token(
+        hass_admin_user,
+        client_name="Ezlo cloud (QuicHarc 000000)",
+        token_type=TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
+        access_token_expiration=timedelta(days=3650),
+    )
+    runtime.data["service_tokens"][SERVICE] = old.id
+
+    runtime.pairing.async_rotate_long_lived_service_tokens()
+
+    assert hass.auth.async_get_refresh_token(old.id) is None
+    assert SERVICE not in runtime.data["service_tokens"]
+
+
+async def test_enrollment_without_local_choice_is_withdrawn(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """An enrollment the owner didn't make here is withdrawn at the next refresh."""
+    mock_service.enrollments.append(DEVICE_SYNC_ENROLLMENT)
+    mock_service.delete(f"{API}/homes/{HOME_ID}/enrollments/{SERVICE}", status=204)
+
+    await setup_entry.runtime_data.async_refresh_config()
+
+    assert any(
+        c[0] == "DELETE" and str(c[1]).endswith(f"/enrollments/{SERVICE}")
+        for c in mock_service.mock_calls
+    )
+    assert setup_entry.runtime_data.device_sync is False
+    assert hass.states.get("switch.quicharc_ezlo_device_sync").state == "off"
+
+
+async def test_withdrawal_elsewhere_deletes_the_token(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """Withdrawn in the cloud: the token goes and the local choice is reset."""
+    runtime = setup_entry.runtime_data
+    _allow_device_sync(setup_entry, mock_service)
+    await _request_token(hass, setup_entry, "t-1")
+    await _wait_for(lambda: SERVICE in runtime.data["service_tokens"])
+    token_id = runtime.data["service_tokens"][SERVICE]
+
+    mock_service.enrollments.clear()
+    await runtime.async_refresh_config()
+
+    assert hass.auth.async_get_refresh_token(token_id) is None
+    assert not runtime.device_sync_allowed
+
+
+# R7 ------------------------------------------------------------------------
+
+
+async def test_http_change_promoted_without_ezlo_session(
+    hass: HomeAssistant,
+    tmp_path,
+    aioclient_mock: AiohttpClientMocker,
+    hass_admin_user,
+) -> None:
+    """The staged HTTP change is promoted though the Ezlo session is refused."""
+    hass.config.config_dir = str(tmp_path)
+    aioclient_mock.post(
+        ENVIRONMENTS["stg"].token_url, status=400, json={"error": "invalid_grant"}
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=OWNER,
+        data={
+            "auth_implementation": f"{DOMAIN}_stg",
+            "token": {
+                "access_token": "ezlo-access",
+                "refresh_token": "ezlo-refresh",
+                "expires_at": time.time() - 60,
+                "expires_in": 600,
+            },
+            CONF_ENVIRONMENT: "stg",
+            CONF_EZLO_USER_UUID: OWNER,
+            CONF_HA_USER_ID: hass_admin_user.id,
+        },
+        options={"web_access": False},
+        minor_version=3,
+    )
+    entry.add_to_hass(hass)
+    promote = AsyncMock(return_value=True)
+    with patch("custom_components.quicharc.http_store.async_promote_if_ours", promote):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    promote.assert_awaited()
+
+
+async def test_http_change_promoted_when_agent_trusts(
+    hass: HomeAssistant, setup_entry
+) -> None:
+    """The agent's forwarded-header check passing promotes a staged change."""
+    promote = AsyncMock(return_value=True)
+    with patch("custom_components.quicharc.http_store.async_promote_if_ours", promote):
+        setup_entry.runtime_data.state.forwarded_headers_trusted = False
+        await _emit(setup_entry, "state", {"forwarded_headers_trusted": True})
+        await _wait_for(lambda: promote.await_count > 0)

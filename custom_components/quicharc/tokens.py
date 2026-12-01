@@ -21,7 +21,10 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import IOS_CLIENT_ID, SERVICE_PEER_CLIENT_NAMES
 
-SERVICE_TOKEN_LIFETIME: Final = timedelta(days=3650)
+# Short enough that a token a service lost stops working within weeks. The
+# service asks the home for a new one when Home Assistant rejects it, and
+# the home answers only while Ezlo device sync is turned on here.
+SERVICE_TOKEN_LIFETIME: Final = timedelta(days=30)
 
 
 class TokenError(HomeAssistantError):

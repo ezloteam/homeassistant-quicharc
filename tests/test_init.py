@@ -37,6 +37,7 @@ from homeassistant.util import dt as dt_util
 
 from .harness import (
     AiohttpClientMocker,
+    AiohttpClientMockResponse,
     MockConfigEntry,
     async_capture_events,
     async_mock_service,
@@ -157,8 +158,32 @@ def mock_service(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
     aioclient_mock.patch(f"{API}/homes/{HOME_ID}", json=_home(web_access=True))
     aioclient_mock.put(f"{API}/homes/{HOME_ID}/devices/dev-1", json={})
     aioclient_mock.delete(f"{API}/homes/{HOME_ID}/devices/dev-1", status=204)
-    aioclient_mock.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    # The home's enrollments, as the quicharc service lists them; tests add to it.
+    enrollments: list[dict] = []
+    aioclient_mock.enrollments = enrollments
+
+    async def list_enrollments(method, url, data):
+        return AiohttpClientMockResponse(
+            method, url, json={"enrollments": list(enrollments)}
+        )
+
+    aioclient_mock.get(
+        f"{API}/homes/{HOME_ID}/enrollments", side_effect=list_enrollments
+    )
     return aioclient_mock
+
+
+DEVICE_SYNC_ENROLLMENT = {
+    "home_id": HOME_ID,
+    "service_peer_id": "integrations-homeassistant",
+}
+
+
+def _allow_device_sync(entry, mock_service: AiohttpClientMocker) -> None:
+    """Device sync turned on in Home Assistant and enrolled in the cloud."""
+    mock_service.enrollments.append(DEVICE_SYNC_ENROLLMENT)
+    entry.runtime_data.data["device_sync_allowed"] = True
+    entry.runtime_data.device_sync = True
 
 
 @pytest.fixture
@@ -170,7 +195,7 @@ def entry_options() -> dict:
 @pytest.fixture
 def entry_minor_version() -> int:
     """The test entry's config entry minor version; parametrize for old entries."""
-    return 2
+    return 3
 
 
 @pytest.fixture
@@ -487,9 +512,10 @@ async def test_pairing_denied_by_service(
 
 
 async def test_service_peer_token(
-    hass: HomeAssistant, setup_entry, hass_admin_user
+    hass: HomeAssistant, setup_entry, hass_admin_user, mock_service
 ) -> None:
-    """The enrolled cloud integration gets a working long-lived access token."""
+    """The enrolled cloud integration gets a working access token."""
+    _allow_device_sync(setup_entry, mock_service)
     await _emit(
         setup_entry,
         "token_request",
@@ -793,7 +819,7 @@ async def test_cloud_revocation_retried(
 async def test_remove_entry_deletes_tokens(
     hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
 ) -> None:
-    """Removing the integration deletes every token it minted."""
+    """Removing the integration deletes every token it minted, and the home key."""
     await _emit(
         setup_entry,
         "pairing_request",
@@ -803,9 +829,11 @@ async def test_remove_entry_deletes_tokens(
     token_id = setup_entry.runtime_data.pairing.devices["dev-1"]["refresh_token_id"]
     await setup_entry.runtime_data.store.async_save(setup_entry.runtime_data.data)
     mock_service.delete(f"{API}/homes/{HOME_ID}", status=204)
+    assert (_data_dir(hass) / "home_key.pem").exists()
     assert await hass.config_entries.async_remove(setup_entry.entry_id)
     await hass.async_block_till_done()
     assert hass.auth.async_get_refresh_token(token_id) is None
+    assert not _data_dir(hass).exists()
 
 
 async def test_grant_revocation_deletes_device_token(
@@ -910,6 +938,7 @@ async def test_device_sync_switch(
     )
     assert enroll[2] == {"service_peer_id": "integrations-homeassistant"}
     assert hass.states.get("switch.quicharc_ezlo_device_sync").state == "on"
+    mock_service.enrollments.append(DEVICE_SYNC_ENROLLMENT)
 
     # The cloud integration asks for its token under the alias the agent uses.
     await _emit(
@@ -1036,10 +1065,11 @@ async def test_revoked_event_pulls_other_revocations(
 
 
 async def test_enrollment_revocation_deletes_service_token(
-    hass: HomeAssistant, setup_entry
+    hass: HomeAssistant, setup_entry, mock_service
 ) -> None:
     """A revoked enrollment deletes the service's token and turns sync off."""
     runtime = setup_entry.runtime_data
+    _allow_device_sync(setup_entry, mock_service)
     await _emit(
         setup_entry,
         "token_request",
@@ -1064,6 +1094,7 @@ async def test_enrollment_revocation_deletes_service_token(
     )
     assert hass.auth.async_get_refresh_token(token_id) is None
     assert runtime.device_sync is False
+    assert not runtime.device_sync_allowed
 
 
 async def test_repairing_a_device_keeps_one_token(
@@ -1316,7 +1347,7 @@ async def test_restart_now_after_the_http_change(
             CONF_RESTART_AFTER_HTTP_EDIT: restart_flag,
         },
         options={"web_access": False, "auto_approve_owner": True},
-        minor_version=2,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
     with (

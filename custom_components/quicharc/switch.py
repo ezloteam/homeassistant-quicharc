@@ -139,8 +139,8 @@ class DeviceSyncSwitch(QuicHarcEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool:
-        """Return whether the home is enrolled."""
-        return bool(self.runtime.device_sync)
+        """Return whether the home is enrolled and the owner turned it on here."""
+        return bool(self.runtime.device_sync) and self.runtime.device_sync_allowed
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enroll the home."""

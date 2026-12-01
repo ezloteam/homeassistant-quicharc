@@ -24,6 +24,7 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 # Uses test_init's fixtures, which pytest finds by the imported names.
 "tests/test_token_refresh.py" = ["F811"]
+"tests/test_review_fixes.py" = ["F811"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["custom_components.quicharc", "homeassistant"]

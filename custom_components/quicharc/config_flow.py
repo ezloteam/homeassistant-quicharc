@@ -69,7 +69,7 @@ class QuicHarcFlowHandler(
 
     DOMAIN = DOMAIN
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Initialize."""
@@ -282,7 +282,7 @@ class QuicHarcFlowHandler(
             },
             options={
                 CONF_WEB_ACCESS: False,
-                CONF_AUTO_APPROVE_OWNER: True,
+                CONF_AUTO_APPROVE_OWNER: False,
             },
         )
 
@@ -334,7 +334,7 @@ class QuicHarcOptionsFlow(OptionsFlow):
                     vol.Required(
                         CONF_AUTO_APPROVE_OWNER,
                         default=self.config_entry.options.get(
-                            CONF_AUTO_APPROVE_OWNER, True
+                            CONF_AUTO_APPROVE_OWNER, False
                         ),
                     ): BooleanSelector(),
                     vol.Required(

@@ -32,10 +32,10 @@ QuicHarc then downloads its agent, checks its signature, registers this Home Ass
 
 ## Using it
 
-- **Your phone:** sign in to the QuicHarc app with the same Ezlo account. Your own devices are approved automatically (you can turn that off in the integration's options). A device signed in to another Ezlo account appears as a repair, **{device} wants remote access**, where you approve or deny it and choose the Home Assistant user it acts as. Deleting a device's token in your Home Assistant profile, or the **QuicHarc: Revoke device** action, removes its access.
+- **Your phone:** sign in to the QuicHarc app with the same Ezlo account. Each new device appears as a repair, **{device} wants remote access**, where you approve or deny it and choose the Home Assistant user it acts as. To pair devices signed in with your own Ezlo account without being asked, turn on **Approve my own devices automatically** in the integration's options (off by default). Deleting a device's token in your Home Assistant profile, or the **QuicHarc: Revoke device** action, removes its access.
 - **Web access** (switch, off by default): lets a browser reach Home Assistant through Ezlo at the address the **Web access URL** sensor shows (`https://<home id>.quicharc.ezlo.com`). Home Assistant's own login still protects it.
 - **Require Ezlo sign-in for web access** (switch, off by default): browsers must also sign in with your Ezlo account before they reach Home Assistant's login. Turning it on applies at once; turning it off applies within seconds.
-- **Ezlo device sync** (switch, off by default): lets Ezlo's cloud see and control your Home Assistant devices. Turning it off withdraws that access and deletes its token.
+- **Ezlo device sync** (switch, off by default): lets Ezlo's cloud see and control your Home Assistant devices. Ezlo's cloud gets a Home Assistant token only while this switch is on, and the token lasts 30 days before it's replaced. Turning it off withdraws that access and deletes its token.
 - **Notifications:** with Ezlo device sync on, `notify.quicharc` sends a notification to your phone through Ezlo.
 - **Status:** the integration's device shows the agent, the connection to Ezlo, its round-trip time, the active path to your devices (local, direct or relay), the number of connected devices, whether Home Assistant sees real client addresses, and the **Web access URL** while web access is on and usable.
 
@@ -64,7 +64,7 @@ The integration's diagnostics download lists what this installation sends and ho
 
 ## Removing
 
-Delete the integration under **Settings → Devices & services**. QuicHarc removes the tokens it created for your devices and Ezlo's services, and unregisters this Home Assistant from your Ezlo account.
+Delete the integration under **Settings → Devices & services**. QuicHarc removes the tokens it created for your devices and Ezlo's services, unregisters this Home Assistant from your Ezlo account, and deletes this installation's remote access key and the agent's files (`.quicharc` in your configuration folder). Backups made before that still contain the key; the newest installation using a key wins, and the other one stops and asks you.
 
 ## Support
 

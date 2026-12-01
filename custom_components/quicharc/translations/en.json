@@ -50,7 +50,7 @@
           "edit_http_config": "Check and fix the HTTP configuration now"
         },
         "data_description": {
-          "auto_approve_owner": "Devices signed in with the Ezlo account that set up QuicHarc are paired as the owner's Home Assistant user without asking."
+          "auto_approve_owner": "Off by default: each new device waits for your approval under Settings > Repairs. When on, devices signed in with the Ezlo account that set up QuicHarc are paired as the owner's Home Assistant user without asking."
         }
       }
     }

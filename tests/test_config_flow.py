@@ -349,7 +349,7 @@ async def test_sign_in_is_one_trace(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert CONF_TELEMETRY not in result["options"]
-    assert result["result"].minor_version == 2
+    assert result["result"].minor_version == 3
     await telemetry.async_flush()
     spans = exported()
     sign_in = next(s for s in spans if s["name"] == "sign_in")

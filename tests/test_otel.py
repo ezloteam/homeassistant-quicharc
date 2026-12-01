@@ -427,7 +427,7 @@ async def test_diagnostics_say_what_is_sent(
         (1, {"web_access": False, CONF_TELEMETRY: True}),
         (1, {"web_access": False, CONF_TELEMETRY: False}),
         (1, {"web_access": False}),  # set up before 0.2.0
-        (2, {"web_access": False}),
+        (3, {"web_access": False}),
     ],
     ids=["old-on", "old-off", "old-missing", "current"],
 )
@@ -440,7 +440,7 @@ async def test_telemetry_is_always_on(
     the integration and the agent send telemetry."""
     mock_ingest(mock_service)
     runtime = setup_entry.runtime_data
-    assert setup_entry.minor_version == 2
+    assert setup_entry.minor_version == 3
     assert CONF_TELEMETRY not in setup_entry.options
     assert setup_entry.options["web_access"] is False
     (launch,) = [

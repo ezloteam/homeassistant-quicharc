@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from functools import partial
 import logging
 from pathlib import Path
+import shutil
 
 from aiohttp import ClientError, ClientResponseError
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
@@ -36,6 +39,7 @@ from .api import (
     is_session_expired,
 )
 from .const import (
+    CONF_AUTO_APPROVE_OWNER,
     CONF_EDIT_HTTP_CONFIG,
     CONF_ENVIRONMENT,
     CONF_HA_USER_ID,
@@ -91,6 +95,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_set_environment(hass, environment_from_config(config))
     await async_register_implementations(hass)
     _async_register_services(hass)
+
+    async def _after_start(_hass: HomeAssistant) -> None:
+        await async_after_start(hass)
+
+    # Here, not in entry setup: a staged HTTP change is promoted once Home
+    # Assistant trusts the agent's forwarded headers, even when the Ezlo
+    # session or the entry fails to set up after the restart.
+    async_at_started(hass, _after_start)
     return True
 
 
@@ -103,6 +115,28 @@ async def async_migrate_entry(hass: HomeAssistant, entry: QuicHarcConfigEntry) -
         options = {k: v for k, v in entry.options.items() if k != CONF_TELEMETRY}
         hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
         _LOGGER.info("Updated the QuicHarc entry to version 1.2")
+    if entry.minor_version < 3:
+        # 1.3: automatic approval of the owner's devices is off unless chosen.
+        # Entries before 1.3 got it on by default at setup, and nothing records
+        # whether the owner chose it, so every existing entry turns it off.
+        was_on = bool(entry.options.get(CONF_AUTO_APPROVE_OWNER, True))
+        hass.config_entries.async_update_entry(
+            entry,
+            options={**entry.options, CONF_AUTO_APPROVE_OWNER: False},
+            minor_version=3,
+        )
+        if was_on:
+            persistent_notification.async_create(
+                hass,
+                "QuicHarc no longer pairs devices signed in with your Ezlo account "
+                "without asking: each new phone now waits for your approval under "
+                "[Settings > Repairs](/config/repairs). To pair your own devices "
+                'automatically again, turn on "Approve my own devices '
+                'automatically" in the QuicHarc options.',
+                title="QuicHarc: device approval",
+                notification_id=f"{DOMAIN}_auto_approve_off",
+            )
+        _LOGGER.info("Updated the QuicHarc entry to version 1.3")
     return True
 
 
@@ -212,11 +246,6 @@ async def _async_setup_entry(
         if restart and status is http_config.Status.EDITABLE:
             _async_restart_for_http(hass, telemetry)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
-
-    async def _after_start(_hass: HomeAssistant) -> None:
-        await async_after_start(hass)
-
-    entry.async_on_unload(async_at_started(hass, _after_start))
     return True
 
 
@@ -280,15 +309,34 @@ async def async_remove_entry(hass: HomeAssistant, entry: QuicHarcConfigEntry) ->
     await store.async_remove()
 
     home_id = entry.data.get("home_id")
-    if not home_id:
+    if home_id:
+        telemetry = await async_get_telemetry(hass)
+        with telemetry.span(
+            "integration.remove", root=True, attributes={"quicharc.home_id": home_id}
+        ) as span:
+            await _async_unregister_home(hass, entry, home_id, span)
+        await telemetry.async_final_flush()
+        telemetry.async_shutdown()
+    await _async_remove_data_dir(hass, entry)
+
+
+async def _async_remove_data_dir(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the home key and the agent's files once no entry needs them.
+
+    The home key is this installation's identity; left behind, it would
+    outlive the home it proved and could be copied from the disk or a later
+    backup. The entry is unloaded by now, so the agent has stopped.
+    """
+    if any(
+        other.entry_id != entry.entry_id
+        for other in hass.config_entries.async_entries(DOMAIN)
+    ):
         return
-    telemetry = await async_get_telemetry(hass)
-    with telemetry.span(
-        "integration.remove", root=True, attributes={"quicharc.home_id": home_id}
-    ) as span:
-        await _async_unregister_home(hass, entry, home_id, span)
-    await telemetry.async_final_flush()
-    telemetry.async_shutdown()
+    data_dir = Path(hass.config.path(DATA_DIR_NAME))
+    await hass.async_add_executor_job(
+        partial(shutil.rmtree, data_dir, ignore_errors=True)
+    )
+    _LOGGER.info("Deleted the QuicHarc home key and agent files")
 
 
 async def _async_unregister_home(

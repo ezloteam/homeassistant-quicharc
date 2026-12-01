@@ -19,6 +19,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import http_store
 from .agent import AgentSupervisor
 from .agent_binary import (
     AgentBinary,
@@ -71,6 +72,8 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION: Final = 1
 RETRY_DELAY: Final = timedelta(minutes=5)
+# Store key: the owner turned Ezlo device sync on in this Home Assistant.
+DEVICE_SYNC_ALLOWED: Final = "device_sync_allowed"
 MIN_REFRESH_DELAY: Final = timedelta(minutes=1)
 
 
@@ -220,6 +223,14 @@ class QuicHarcRuntime:
         """Load state and start the agent."""
         if stored := await self.store.async_load():
             self.data.update(stored)
+        if DEVICE_SYNC_ALLOWED not in self.data:
+            # Before 0.2.20 nothing recorded the choice; a token the device
+            # sync service already holds means the owner turned it on.
+            self.data[DEVICE_SYNC_ALLOWED] = DEVICE_SYNC_PEER in self.data.get(
+                "service_tokens", {}
+            )
+            self.async_save()
+        self.pairing.async_rotate_long_lived_service_tokens()
         self._unsub_gauges = [
             self.telemetry.metrics.register_gauge(
                 AGENT_CONNECTED,
@@ -466,6 +477,7 @@ class QuicHarcRuntime:
                 self.pairing.async_remove_service_token(service)
                 if service == DEVICE_SYNC_PEER:
                     self.device_sync = False
+                    self._async_withdraw_device_sync_consent()
             elif revocation.get("type") == "device":
                 self.pairing.async_handle_revoked({"device_id": subject})
 
@@ -502,6 +514,58 @@ class QuicHarcRuntime:
             e.get("service_peer_id") == DEVICE_SYNC_PEER and not e.get("withdrawn_at")
             for e in enrollments
         )
+        if self.device_sync and not self.device_sync_allowed:
+            # Enrolled without the owner turning it on here: withdraw it, so
+            # the service can't get a token for this home.
+            _LOGGER.warning(
+                "Ezlo device sync is enrolled but wasn't turned on in Home "
+                "Assistant; withdrawing the enrollment"
+            )
+            try:
+                await self.api.async_withdraw_enrollment(self.home_id, DEVICE_SYNC_PEER)
+            except (QuicHarcApiError, QuicHarcConnectionError) as err:
+                _LOGGER.debug("Can't withdraw the enrollment: %s", err)
+            else:
+                self.device_sync = False
+            return
+        if not self.device_sync and self.device_sync_allowed:
+            # Withdrawn elsewhere: the service's token goes, and turning device
+            # sync on again happens here, in Home Assistant.
+            _LOGGER.info("Ezlo device sync is no longer enrolled; removing its token")
+            self.pairing.async_remove_service_token(DEVICE_SYNC_PEER)
+            self._async_withdraw_device_sync_consent()
+
+    @property
+    def device_sync_allowed(self) -> bool:
+        """Whether the owner turned Ezlo device sync on in this Home Assistant."""
+        return bool(self.data.get(DEVICE_SYNC_ALLOWED))
+
+    @callback
+    def _async_withdraw_device_sync_consent(self) -> None:
+        if self.data.get(DEVICE_SYNC_ALLOWED):
+            self.data[DEVICE_SYNC_ALLOWED] = False
+            self.async_save()
+
+    async def async_service_token_allowed(self, service: str) -> bool | None:
+        """Whether a service peer may get a Home Assistant token now.
+
+        Only with the owner's local choice and a current enrollment, read
+        fresh from the quicharc service. None when the enrollment can't be
+        read, so the service can ask again later.
+        """
+        if service != DEVICE_SYNC_PEER or not self.device_sync_allowed:
+            return False
+        if self.home_id is None:
+            return None
+        try:
+            enrollments = await self.api.async_enrollments(self.home_id)
+        except (QuicHarcApiError, QuicHarcConnectionError) as err:
+            _LOGGER.debug("Can't check the device sync enrollment: %s", err)
+            return None
+        return any(
+            e.get("service_peer_id") == DEVICE_SYNC_PEER and not e.get("withdrawn_at")
+            for e in enrollments
+        )
 
     async def async_set_device_sync(self, enabled: bool) -> None:
         """Enroll the home with, or withdraw it from, cloud/integrations/homeassistant.
@@ -519,10 +583,19 @@ class QuicHarcRuntime:
             },
         ):
             if enabled:
-                await self.api.async_enroll(self.home_id, DEVICE_SYNC_PEER)
+                # Allowed before enrolling: the service may ask for its token
+                # as soon as it sees the enrollment.
+                self.data[DEVICE_SYNC_ALLOWED] = True
+                self.async_save()
+                try:
+                    await self.api.async_enroll(self.home_id, DEVICE_SYNC_PEER)
+                except BaseException:
+                    self._async_withdraw_device_sync_consent()
+                    raise
             else:
-                await self.api.async_withdraw_enrollment(self.home_id, DEVICE_SYNC_PEER)
+                self._async_withdraw_device_sync_consent()
                 self.pairing.async_remove_service_token(DEVICE_SYNC_PEER)
+                await self.api.async_withdraw_enrollment(self.home_id, DEVICE_SYNC_PEER)
             self.device_sync = enabled
             self.async_notify()
 
@@ -664,8 +737,17 @@ class QuicHarcRuntime:
     @callback
     def _on_event(self, event: str, data: dict[str, Any]) -> None:
         if event == "state":
+            trusted_before = self.state.forwarded_headers_trusted
             self.state.update(data)
             self._sync_identity_conflict()
+            if self.state.forwarded_headers_trusted and not trusted_before:
+                # The agent's own check passed: promote a staged HTTP change
+                # now too, in case the check at start ran too early.
+                self.entry.async_create_background_task(
+                    self.hass,
+                    http_store.async_promote_if_ours(self.hass),
+                    "quicharc http config promote",
+                )
         elif event == "identity_conflict":
             self._async_handle_identity_conflict(data)
         elif event == "pairing_request":
