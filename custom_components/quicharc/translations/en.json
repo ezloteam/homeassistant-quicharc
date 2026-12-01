@@ -208,6 +208,14 @@
     "subscription_required": {
       "title": "Ezlo remote access needs a subscription",
       "description": "Your Ezlo account doesn't include Home Assistant remote access. Remote access through Ezlo needs a subscription on this account. Once the account has it, QuicHarc connects by itself within a few minutes; there's nothing to change here."
+    },
+    "agent_update_recommended": {
+      "title": "Update QuicHarc for a newer remote access agent",
+      "description": "Ezlo recommends QuicHarc agent {recommended_version}. This installation runs QuicHarc {version} with agent {agent_version}, and the integration chooses the agent, so update the QuicHarc integration (Marketplace in the sidebar, or HACS before Home Assistant 2026.11) and restart Home Assistant. Remote access keeps working until then."
+    },
+    "update_required": {
+      "title": "Update QuicHarc to restore remote access",
+      "description": "Ezlo no longer accepts this version of QuicHarc's remote access agent: it needs agent {minimum_version} or newer, and this installation runs QuicHarc {version} with agent {agent_version}. Remote access stays off until you update the QuicHarc integration (Marketplace in the sidebar, or HACS before Home Assistant 2026.11) and restart Home Assistant. Waiting or retrying won't help."
     }
   },
   "exceptions": {

@@ -46,6 +46,8 @@ QuicHarc raises a repair, under **Settings → System → Repairs**, when it nee
 - **Restart Home Assistant for QuicHarc**, when the HTTP settings changed. Submit to restart.
 - **Set QuicHarc's proxy settings in Home Assistant**, when your configuration can't be changed automatically. It shows what to add.
 - **This home's identity is in use on another installation**, when a restored backup or a cloned machine runs with the same remote access identity. Choose whether this installation or the other one keeps remote access.
+- **Update QuicHarc for a newer remote access agent**, when Ezlo recommends a newer agent than this version of the integration runs. Remote access keeps working; update the integration when convenient.
+- **Update QuicHarc to restore remote access**, when Ezlo no longer accepts this version. Remote access stays off until you update the integration and restart Home Assistant.
 - Also: the agent isn't running or failed verification, this machine isn't supported, or Home Assistant's clock is wrong.
 
 ## Network

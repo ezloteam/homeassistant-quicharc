@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 from . import http_store
 from .agent import AgentSupervisor
 from .agent_binary import (
+    AGENT_VERSION,
     AgentBinary,
     AgentBinaryError,
     UnsupportedArchitecture,
@@ -38,6 +39,7 @@ from .api import (
     QuicHarcConnectionError,
     QuicHarcSessionExpired,
     SubscriptionRequired,
+    UpdateRequired,
 )
 from .const import (
     CLOCK_SKEW_TOLERANCE_SECONDS,
@@ -49,13 +51,16 @@ from .const import (
     DEVICE_SYNC_PEER,
     DOMAIN,
     ISSUE_AGENT_FAILED,
+    ISSUE_AGENT_UPDATE_RECOMMENDED,
     ISSUE_AGENT_VERIFY_FAILED,
     ISSUE_CLOCK_SKEW,
     ISSUE_IDENTITY_CONFLICT,
     ISSUE_SUBSCRIPTION_LAPSED,
     ISSUE_SUBSCRIPTION_REQUIRED,
     ISSUE_UNSUPPORTED_ARCH,
+    ISSUE_UPDATE_REQUIRED,
     SERVICE_PEER_ALIASES,
+    VERSION,
 )
 from .issues import active_issues, async_clear, async_raise
 from .lan import LanAdvertiser
@@ -72,6 +77,8 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION: Final = 1
 RETRY_DELAY: Final = timedelta(minutes=5)
+# How often a home the service refuses as too old checks again.
+UPDATE_REQUIRED_RETRY: Final = timedelta(hours=12)
 # Store key: the owner turned Ezlo device sync on in this Home Assistant.
 DEVICE_SYNC_ALLOWED: Final = "device_sync_allowed"
 MIN_REFRESH_DELAY: Final = timedelta(minutes=1)
@@ -410,6 +417,25 @@ class QuicHarcRuntime:
             span.set_error(f"not entitled: {err}")
             span.set_attribute("quicharc.entitlement", err.entitlement)
             self._raise_subscription_issue(err)
+        except UpdateRequired as err:
+            # Retrying won't help until the integration is updated, which
+            # restarts it; a slow check notices a lowered minimum.
+            self.last_refresh_error = str(err)
+            span.set_error(f"update required: {err}")
+            span.set_attribute("quicharc.update.minimum_version", err.minimum_version)
+            next_refresh = dt_util.utcnow() + UPDATE_REQUIRED_RETRY
+            async_raise(
+                self.hass,
+                ISSUE_UPDATE_REQUIRED,
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=ISSUE_UPDATE_REQUIRED,
+                translation_placeholders={
+                    "version": VERSION,
+                    "agent_version": AGENT_VERSION or "unknown",
+                    "minimum_version": err.minimum_version or "a newer version",
+                },
+            )
         except ClockSkewError as err:
             self.last_refresh_error = str(err)
             span.set_error(f"clock skew: {err}")
@@ -430,6 +456,8 @@ class QuicHarcRuntime:
             self.last_refresh_error = None
             async_clear(self.hass, ISSUE_SUBSCRIPTION_LAPSED)
             async_clear(self.hass, ISSUE_SUBSCRIPTION_REQUIRED)
+            async_clear(self.hass, ISSUE_UPDATE_REQUIRED)
+            self._sync_agent_update(grant.recommended_agent_version)
             next_refresh = max(
                 grant.refresh_after, dt_util.utcnow() + MIN_REFRESH_DELAY
             )
@@ -623,6 +651,26 @@ class QuicHarcRuntime:
         except AgentError as err:
             _LOGGER.warning("Can't configure the agent: %s", err)
 
+    @callback
+    def _sync_agent_update(self, recommended: str | None) -> None:
+        """Offer the update while the service recommends a newer agent."""
+        if recommended is None:
+            async_clear(self.hass, ISSUE_AGENT_UPDATE_RECOMMENDED)
+            return
+        async_raise(
+            self.hass,
+            ISSUE_AGENT_UPDATE_RECOMMENDED,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_AGENT_UPDATE_RECOMMENDED,
+            translation_placeholders={
+                "version": VERSION,
+                "agent_version": AGENT_VERSION or "unknown",
+                "recommended_version": recommended,
+            },
+        )
+
+    @callback
     def _raise_subscription_issue(self, err: SubscriptionRequired) -> None:
         """Lapsed only when the service says the account had it; else needed."""
         if err.lapsed:

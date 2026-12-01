@@ -10,6 +10,7 @@ from datetime import datetime
 from email.utils import parsedate_to_datetime
 import json as json_lib
 import logging
+import re
 from typing import Any
 
 import aiohttp
@@ -78,6 +79,29 @@ def _https_url(value: Any) -> str | None:
     return None
 
 
+_VERSION = re.compile(r"\d+(\.\d+){1,3}")
+
+
+def _version(value: Any) -> str | None:
+    """A dotted version from the service, or None for anything else."""
+    return value if isinstance(value, str) and _VERSION.fullmatch(value) else None
+
+
+class UpdateRequired(QuicHarcApiError):
+    """426 update_required: the service no longer accepts this version.
+
+    Retrying doesn't help; only updating the integration (which pins the
+    agent) does.
+    """
+
+    def __init__(self, status: int, code: str, body: dict[str, Any]) -> None:
+        """Initialize."""
+        super().__init__(status, code)
+        component = body.get("component")
+        self.component = component if component in ("agent", "app") else "agent"
+        self.minimum_version = _version(body.get("minimum_version"))
+
+
 class ClockSkewError(QuicHarcApiError):
     """A proof timestamp was outside the service's ±5 minute window."""
 
@@ -134,6 +158,8 @@ class HomeGrant:
     ice_servers: list[IceServer]
     revocations: list[dict[str, Any]] = field(default_factory=list)
     gate_required: bool = False
+    # The agent version the service recommends, when this one is older.
+    recommended_agent_version: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> HomeGrant:
@@ -152,6 +178,11 @@ class HomeGrant:
             ice_servers=[IceServer.from_dict(s) for s in data.get("ice_servers") or []],
             revocations=list(data.get("revocations") or []),
             gate_required=bool(home.get("gate_required", False)),
+            recommended_agent_version=_version(
+                (data.get("agent_update") or {}).get("recommended_version")
+                if isinstance(data.get("agent_update"), dict)
+                else None
+            ),
         )
 
 
@@ -258,6 +289,8 @@ class QuicHarcApi:
         span.set_attribute("error.type", code)
         if status == 401:
             raise QuicHarcAuthError(status, code)
+        if status == 426 or code == "update_required":
+            raise UpdateRequired(status, code, body)
         if code == "not_entitled":
             raise SubscriptionRequired(status, code, body)
         if code == "clock_skew":
