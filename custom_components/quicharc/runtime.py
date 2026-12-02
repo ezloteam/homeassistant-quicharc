@@ -201,6 +201,8 @@ class QuicHarcRuntime:
         self.last_refresh_error: str | None = None
         # Why the home has (or hasn't) a grant: one of GRANT_STATUSES.
         self.grant_status: str = "waiting"
+        # Members the home is shared with: Ezlo user uuid -> invite label.
+        self.member_labels: dict[str, str] = {}
         self.pairing = PairingManager(self)
         self.lan = LanAdvertiser(hass)
         self._lan_lock = asyncio.Lock()
@@ -528,6 +530,7 @@ class QuicHarcRuntime:
             await self.async_push_config()
             await self._async_poll_pairings()
             await self._async_refresh_device_sync()
+            await self.async_refresh_members()
         finally:
             span.set_attribute(
                 "quicharc.grant.next_refresh",
@@ -722,6 +725,18 @@ class QuicHarcRuntime:
                 "recommended_version": recommended,
             },
         )
+
+    async def async_refresh_members(self) -> None:
+        """Learn who the home is shared with, to name them in pairing requests."""
+        if self.home_id is None:
+            return
+        try:
+            members, _invites = await self.api.async_members(self.home_id)
+        except (QuicHarcApiError, QuicHarcConnectionError, ValueError, KeyError) as err:
+            # 409 sharing_unavailable where the service can't share.
+            _LOGGER.debug("Can't list the home's members: %s", err)
+            return
+        self.member_labels = {m.user_uuid: m.label for m in members if m.label}
 
     @callback
     def _set_grant_status(self, status: str) -> None:

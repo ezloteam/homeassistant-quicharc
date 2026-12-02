@@ -34,6 +34,7 @@ from .test_init import (  # mock_service and setup_entry are fixtures
     _emit,
     _grant,
     _home,
+    _mock_members,
     _requests,
     _wait_for,
     entry_minor_version,  # noqa: F401
@@ -380,6 +381,7 @@ async def test_web_access_toggle_is_one_trace(
         f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
     )
     mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    _mock_members(mock_service)
     telemetry = setup_entry.runtime_data.telemetry
     await telemetry.async_flush()
     mock_service.mock_calls.clear()

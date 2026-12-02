@@ -45,6 +45,14 @@
   "options": {
     "step": {
       "init": {
+        "title": "QuicHarc",
+        "menu_options": {
+          "settings": "Settings",
+          "share": "Share this home",
+          "members": "People you've shared with"
+        }
+      },
+      "settings": {
         "data": {
           "auto_approve_owner": "Approve my own devices automatically",
           "edit_http_config": "Check and fix the HTTP configuration now"
@@ -52,7 +60,42 @@
         "data_description": {
           "auto_approve_owner": "Off by default: each new device waits for your approval under Settings > Repairs. When on, devices signed in with the Ezlo account that set up QuicHarc are paired as the owner's Home Assistant user without asking."
         }
+      },
+      "share": {
+        "title": "Share this home",
+        "description": "Invite someone to use this Home Assistant remotely through QuicHarc, for example a family member. You get a code to send them. They enter it in the QuicHarc app under Join a home, with their own Ezlo account. Each of their devices still asks for your approval under Settings > Repairs, where you choose the Home Assistant user it signs in as.",
+        "data": {
+          "label": "Who is it for?"
+        },
+        "data_description": {
+          "label": "Your name for them, such as Anna. It's how they appear in your list of people, and on their devices' approval requests."
+        }
+      },
+      "invite": {
+        "title": "Invite for {label}",
+        "description": "Send this code to {label}:\n\n## {code}\n\nThey enter it in the QuicHarc app under **Join a home**. The code works once and until {expires}. It isn't shown again: if it's lost, withdraw this invite under People you've shared with and make a new one."
+      },
+      "members": {
+        "title": "People you've shared with",
+        "description": "{members} people use this home, and {invites} invites are still open. Choose any to remove and submit. Someone removed loses remote access at once, and their devices are unpaired. A withdrawn invite's code stops working. Submit with nothing chosen to change nothing.",
+        "data": {
+          "remove": "Remove or withdraw"
+        }
       }
+    },
+    "error": {
+      "invalid_label": "Enter a name of 1 to 64 characters.",
+      "limit_exceeded": "This home has reached its limit: 10 open invites or 20 people. Withdraw an invite or remove someone first.",
+      "sharing_unavailable": "Sharing isn't available for this home yet.",
+      "cannot_connect": "Couldn't reach the QuicHarc service. Try again in a moment.",
+      "auth_failed": "Your Ezlo sign-in has expired. Sign in again, then try again.",
+      "unknown": "Something went wrong. Try again."
+    },
+    "abort": {
+      "not_loaded": "QuicHarc isn't connected to the Ezlo cloud yet, so the home can't be shared. Try again once Remote access shows Ready.",
+      "no_members": "You haven't shared this home with anyone, and no invites are open. Use Share this home to invite someone.",
+      "sharing_unavailable": "Sharing isn't available for this home yet.",
+      "cannot_connect": "Couldn't reach the QuicHarc service. Try again in a moment."
     }
   },
   "entity": {

@@ -44,6 +44,7 @@ from .test_init import (  # mock_service is a fixture
     OWNER,
     _grant,
     _home,
+    _mock_members,
     _verify_proof,
     _wait_for,
     mock_service,  # noqa: F401
@@ -257,6 +258,7 @@ async def test_real_agent_registers_and_configures(
         f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
     )
     mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    _mock_members(mock_service)
     assert await async_setup_component(hass, "web_rtc", {})
     sink, sink_paths = telemetry_sink
     start_process = asyncio.create_subprocess_exec

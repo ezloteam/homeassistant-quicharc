@@ -50,6 +50,7 @@ from .oauth import (
 )
 from .otel import NOOP, AnySpan, async_get_telemetry, use_span
 from .schema import vol
+from .sharing_flow import SharingStepsMixin
 from .tokens import async_selectable_users
 
 _LOGGER = logging.getLogger(__name__)
@@ -314,13 +315,21 @@ class QuicHarcFlowHandler(
             )
 
 
-class QuicHarcOptionsFlow(OptionsFlow):
-    """Options: owner auto-approval and the HTTP edit."""
+class QuicHarcOptionsFlow(SharingStepsMixin, OptionsFlow):
+    """Options: settings, and sharing the home with other people."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage the options."""
+        """Offer the settings and the sharing steps."""
+        return self.async_show_menu(
+            step_id="init", menu_options=["settings", "share", "members"]
+        )
+
+    async def async_step_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Owner auto-approval and the HTTP edit."""
         if user_input is not None:
             if user_input.pop(CONF_EDIT_HTTP_CONFIG, False):
                 await async_ensure_http_config(self.hass)
@@ -328,7 +337,7 @@ class QuicHarcOptionsFlow(OptionsFlow):
                 data={**self.config_entry.options, **user_input}
             )
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=vol.Schema(
                 {
                     vol.Required(

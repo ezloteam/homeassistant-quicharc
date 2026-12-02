@@ -21,6 +21,7 @@ from .test_init import (  # noqa: F401  (fixtures)
     API,
     HOME_ID,
     _grant,
+    _mock_members,
     entry_minor_version,
     entry_options,
     mock_service,
@@ -36,6 +37,7 @@ def _answer_grant(mock: AiohttpClientMocker, status: int = 200, **body) -> None:
         mock.post(f"{API}/homes/{HOME_ID}/grant", json=_grant())
         mock.get(f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []})
         mock.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+        _mock_members(mock)
     else:
         mock.post(f"{API}/homes/{HOME_ID}/grant", status=status, json=body)
 

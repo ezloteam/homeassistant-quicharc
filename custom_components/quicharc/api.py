@@ -195,6 +195,45 @@ class Registration:
     owner_user_uuid: str
 
 
+@dataclass(slots=True)
+class Invite:
+    """An invite to share the home; code only in the answer that created it."""
+
+    id: str
+    label: str
+    expires_at: datetime
+    code: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Invite:
+        """Parse the service's Invite."""
+        return cls(
+            id=str(data["id"]),
+            label=str(data.get("label") or ""),
+            expires_at=_parse_time(data["expires_at"]),
+            code=data.get("code") or None,
+        )
+
+
+@dataclass(slots=True)
+class Member:
+    """Someone the home is shared with, named by the invite they accepted."""
+
+    user_uuid: str
+    label: str
+    created_at: datetime | None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Member:
+        """Parse the service's Member."""
+        created = data.get("created_at")
+        return cls(
+            user_uuid=str(data["user_uuid"]),
+            label=str(data.get("label") or ""),
+            created_at=_parse_time(created) if created else None,
+        )
+
+
 def _parse_time(value: str) -> datetime:
     parsed = dt_util.parse_datetime(value)
     if parsed is None:
@@ -460,3 +499,48 @@ class QuicHarcApi:
     async def async_delete_home(self, home_id: str) -> None:
         """Unlink the home."""
         await self._request("DELETE", f"/homes/{home_id}", route="/homes/{id}")
+
+    async def async_create_invite(self, home_id: str, label: str) -> Invite:
+        """Invite a person to the home; the answer is the only time its code is seen."""
+        return Invite.from_dict(
+            await self._request(
+                "POST",
+                f"/homes/{home_id}/invites",
+                {"label": label},
+                route="/homes/{id}/invites",
+            )
+        )
+
+    async def async_members(self, home_id: str) -> tuple[list[Member], list[Invite]]:
+        """Return the home's members and its open invites (without codes)."""
+        data = await self._request(
+            "GET", f"/homes/{home_id}/members", route="/homes/{id}/members"
+        )
+        return (
+            [Member.from_dict(m) for m in data.get("members") or []],
+            [Invite.from_dict(i) for i in data.get("invites") or []],
+        )
+
+    async def async_remove_member(self, home_id: str, user_uuid: str) -> None:
+        """Remove a member; already gone counts as done."""
+        try:
+            await self._request(
+                "DELETE",
+                f"/homes/{home_id}/members/{user_uuid}",
+                route="/homes/{id}/members/{user_uuid}",
+            )
+        except QuicHarcApiError as err:
+            if err.status != 404:
+                raise
+
+    async def async_withdraw_invite(self, home_id: str, invite_id: str) -> None:
+        """Withdraw an open invite; already gone counts as done."""
+        try:
+            await self._request(
+                "DELETE",
+                f"/homes/{home_id}/invites/{invite_id}",
+                route="/homes/{id}/invites/{invite_id}",
+            )
+        except QuicHarcApiError as err:
+            if err.status != 404:
+                raise

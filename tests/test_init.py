@@ -170,7 +170,24 @@ def mock_service(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
     aioclient_mock.get(
         f"{API}/homes/{HOME_ID}/enrollments", side_effect=list_enrollments
     )
+    _mock_members(aioclient_mock)
     return aioclient_mock
+
+
+def _mock_members(mock: AiohttpClientMocker) -> None:
+    """The home's members and open invites; tests add to mock.members/invites."""
+    if not hasattr(mock, "members"):
+        mock.members = []
+        mock.invites = []
+
+    async def list_members(method, url, data):
+        return AiohttpClientMockResponse(
+            method,
+            url,
+            json={"members": list(mock.members), "invites": list(mock.invites)},
+        )
+
+    mock.get(f"{API}/homes/{HOME_ID}/members", side_effect=list_members)
 
 
 DEVICE_SYNC_ENROLLMENT = {
@@ -341,6 +358,7 @@ async def test_ice_servers_follow_the_grant(
             f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
         )
         mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+        _mock_members(mock_service)
         # The scheduled refresh, at the grant's refresh_after.
         await runtime.async_refresh_config(dt_util.utcnow())
         await hass.async_block_till_done()
@@ -393,6 +411,7 @@ async def test_web_access_switch(
         f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
     )
     mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    _mock_members(mock_service)
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": "switch.quicharc_web_access"}, blocking=True
     )
@@ -694,6 +713,7 @@ async def test_subscription_none_or_lapsed(
         f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
     )
     mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    _mock_members(mock_service)
     await runtime.async_refresh_config()
     assert runtime.last_refresh_error is None
     assert registry.async_get_issue(DOMAIN, issue) is None
@@ -861,6 +881,7 @@ async def test_grant_revocation_deletes_device_token(
     ]
     mock_service.post(f"{API}/homes/{HOME_ID}/grant", json=grant)
     mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    _mock_members(mock_service)
     mock_service.get(
         f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
     )
@@ -878,6 +899,7 @@ async def test_polled_pending_pairing_is_shown(
     mock_service.clear_requests()
     mock_service.post(f"{API}/homes/{HOME_ID}/grant", json=_grant())
     mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    _mock_members(mock_service)
     mock_service.get(
         f"{API}/homes/{HOME_ID}/devices?state=pending",
         json={
@@ -1057,6 +1079,7 @@ async def test_revoked_event_pulls_other_revocations(
         f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
     )
     mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    _mock_members(mock_service)
 
     # The agent reports only dev-1, the connected one.
     await _emit(setup_entry, "revoked", {"device_id": "dev-1"})
@@ -1421,6 +1444,7 @@ def _mock_web_grant(mock_service: AiohttpClientMocker, web: bool, scope: bool) -
         f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
     )
     mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    _mock_members(mock_service)
 
 
 async def test_web_access_url_off(hass: HomeAssistant, setup_entry) -> None:
@@ -1514,6 +1538,7 @@ def _mock_gate(
         f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
     )
     mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", json={"enrollments": []})
+    _mock_members(mock_service)
 
 
 async def test_gate_switch_off_by_default(hass: HomeAssistant, setup_entry) -> None:

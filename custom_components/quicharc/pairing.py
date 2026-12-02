@@ -68,11 +68,13 @@ def issue_id(request_id: str) -> str:
 
 def request_placeholders(request: dict[str, Any]) -> dict[str, str]:
     """Return the request's display fields, stripped of markdown."""
+    ezlo_user = request.get("ezlo_user_email") or request.get("ezlo_user_uuid") or "?"
+    if label := request.get("member_label"):
+        # Someone the home is shared with: the name the owner gave the invite.
+        ezlo_user = f"{ezlo_user}, invited as {label}"
     return {
         "device_name": _plain(request.get("device_name") or request["device_id"]),
-        "ezlo_user": _plain(
-            request.get("ezlo_user_email") or request.get("ezlo_user_uuid") or "?"
-        ),
+        "ezlo_user": _plain(ezlo_user),
         "platform": _plain(request.get("platform") or ""),
     }
 
@@ -190,11 +192,15 @@ class PairingManager:
                 "Too many pending pairing requests; ignoring %s", request_id
             )
             return
+        entry = self._runtime.entry
+        owner = entry.data.get(CONF_EZLO_USER_UUID)
+        user = data.get("ezlo_user_uuid")
+        member = bool(user) and user != owner
+        if member and (label := self._runtime.member_labels.get(user)):
+            data = {**data, "member_label": label}
         self.pending[request_id] = data
         if span.context is not None:
             self._traces[request_id] = span.context
-        entry = self._runtime.entry
-        owner = entry.data.get(CONF_EZLO_USER_UUID)
         auto = bool(
             entry.options.get(CONF_AUTO_APPROVE_OWNER, False)
             and owner
@@ -211,6 +217,22 @@ class PairingManager:
             return
         _LOGGER.info("Pairing request from device %s waits for approval", request_id)
         self._async_ask(request_id)
+        if member and "member_label" not in data:
+            # Probably someone who accepted an invite since the last refresh.
+            self._runtime.entry.async_create_background_task(
+                self._hass,
+                self._async_name_member(request_id, user),
+                f"quicharc member label {request_id}",
+            )
+
+    async def _async_name_member(self, request_id: str, user: str) -> None:
+        """Ask again, naming the member, once the member list has them."""
+        await self._runtime.async_refresh_members()
+        label = self._runtime.member_labels.get(user)
+        request = self.pending.get(request_id)
+        if label and request is not None and request.get("ezlo_user_uuid") == user:
+            self.pending[request_id] = {**request, "member_label": label}
+            self._async_ask(request_id)
 
     async def _async_auto_approve(self, request_id: str, ha_user_id: str) -> None:
         try:
