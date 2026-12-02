@@ -186,8 +186,25 @@ class QuicHarcFlowHandler(
         if self.source == SOURCE_REAUTH:
             entry = self._get_reauth_entry()
             if entry.unique_id != user_uuid:
+                # Nothing is stored: the home belongs to the entry's account.
+                # Home Assistant's sign-in window has already said
+                # "Successfully authenticated", so say plainly what happened.
                 self._outcome = "wrong_account"
-                return self.async_abort(reason="wrong_account")
+                _LOGGER.warning(
+                    "Re-authentication signed in as Ezlo user %s, but QuicHarc "
+                    "here belongs to Ezlo user %s; nothing was changed",
+                    user_uuid,
+                    entry.unique_id,
+                )
+                return self.async_abort(
+                    reason="wrong_account",
+                    description_placeholders={
+                        "used": email or user_uuid,
+                        "expected": entry.data.get(CONF_EZLO_USER_EMAIL)
+                        or entry.title
+                        or str(entry.unique_id),
+                    },
+                )
             self._outcome = "reauthenticated"
             _LOGGER.info("Signed in with Ezlo again")
             return self.async_update_reload_and_abort(

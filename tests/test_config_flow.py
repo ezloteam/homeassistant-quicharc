@@ -293,6 +293,57 @@ async def test_reauth(
     assert entry.data["token"]["refresh_token"] == "new-r"
 
 
+@pytest.mark.usefixtures("skip_entry_setup")
+async def test_reauth_with_another_account_changes_nothing(
+    hass: HomeAssistant,
+    hass_client_no_auth,
+    aioclient_mock: AiohttpClientMocker,
+    current_request_with_host,
+) -> None:
+    """Signing in as someone else keeps the old token and names both accounts.
+
+    Field report 2026-12-02: the sign-in window said "Successfully
+    authenticated", the flow ended with wrong_account, and the owner took
+    it for a sign-in that didn't stick.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="0ther000-0000-4000-8000-000000000002",
+        title="first@example.com",
+        data={
+            "auth_implementation": f"{DOMAIN}_stg",
+            "token": {"access_token": "old", "refresh_token": "old", "expires_at": 0},
+            CONF_ENVIRONMENT: "stg",
+            CONF_EZLO_USER_UUID: "0ther000-0000-4000-8000-000000000002",
+            CONF_EZLO_USER_EMAIL: "first@example.com",
+        },
+    )
+    entry.add_to_hass(hass)
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    state = URL(result["url"]).query["state"]
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    aioclient_mock.post(
+        STG.token_url,
+        json={
+            "access_token": ACCESS_TOKEN,
+            "refresh_token": "new-r",
+            "expires_in": 600,
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_account"
+    assert result["description_placeholders"]["expected"] == "first@example.com"
+    assert result["description_placeholders"]["used"] in (
+        USER_UUID,
+        "owner@example.com",
+    )
+    assert entry.data["token"]["refresh_token"] == "old"
+
+
 async def test_flow_aborts_without_user_uuid(
     hass: HomeAssistant,
     hass_client_no_auth,

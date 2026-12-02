@@ -26,7 +26,7 @@
     "abort": {
       "already_configured": "QuicHarc is already set up.",
       "single_instance_allowed": "QuicHarc is already set up.",
-      "wrong_account": "Sign in with the same Ezlo account that set up QuicHarc.",
+      "wrong_account": "You signed in to Ezlo as {used}, but QuicHarc on this Home Assistant belongs to {expected}, so nothing was changed and remote access is still off. Choose Re-authenticate again and sign in as {expected}. To move remote access to {used} instead, delete QuicHarc and add it again; that registers a new home, and your devices pair again.",
       "reauth_successful": "Signed in again.",
       "missing_configuration": "QuicHarc has no Ezlo sign-in configured.",
       "authorize_url_timeout": "Timed out generating the sign-in URL.",

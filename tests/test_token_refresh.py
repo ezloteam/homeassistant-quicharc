@@ -21,6 +21,8 @@ from homeassistant.core import HomeAssistant
 
 from .harness import AiohttpClientMocker, AiohttpClientMockResponse
 from .test_init import (  # noqa: F401  (fixtures)
+    API,
+    _wait_for,
     entry_minor_version,
     entry_options,
     mock_service,
@@ -223,3 +225,38 @@ async def test_stalled_refresh_still_schedules_the_next(
 
     assert "longer than" in runtime.last_refresh_error
     assert runtime._unsub_refresh is not None
+
+
+async def test_reauthentication_restores_the_same_home(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """After a refused token, signing in again brings back the same home.
+
+    The reauth flow stores the new token and reloads the entry: no new
+    registration, the same home id, and the dead-session latch is gone.
+    """
+    entry = setup_entry
+    home_id = entry.runtime_data.home_id
+    mock_service.post(
+        TOKEN_URL, side_effect=_answers((400, {"error": "invalid_grant"}))
+    )
+    _expire_access_token(hass, entry)
+    await entry.runtime_data.async_refresh_config(None)
+    assert entry.runtime_data.api.session_expired
+
+    # What async_update_reload_and_abort does with the new sign-in.
+    token = {**_rotated(9), "expires_at": time.time() + 600}
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "token": token})
+    mock_service.mock_calls.clear()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    runtime = entry.runtime_data
+    assert not runtime.api.session_expired
+    assert runtime.home_id == home_id
+    await _wait_for(lambda: runtime.grant_status == "ready")
+    calls = [(c[0], str(c[1])) for c in mock_service.mock_calls]
+    assert ("POST", f"{API}/homes") not in calls
+    grant = [c for c in mock_service.mock_calls if str(c[1]).endswith("/grant")]
+    assert grant and grant[-1][3]["Authorization"] == "Bearer access-9"
+    assert not _token_calls(mock_service)
