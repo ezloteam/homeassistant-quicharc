@@ -1,6 +1,19 @@
 {
   "entity": {
     "sensor": {
+      "remote_access": {
+        "default": "mdi:cloud-check-outline",
+        "state": {
+          "waiting": "mdi:cloud-clock-outline",
+          "ready": "mdi:cloud-check-outline",
+          "subscription_required": "mdi:cloud-alert-outline",
+          "subscription_lapsed": "mdi:cloud-alert-outline",
+          "sign_in_required": "mdi:cloud-alert-outline",
+          "update_required": "mdi:cloud-alert-outline",
+          "clock_skew": "mdi:cloud-alert-outline",
+          "error": "mdi:cloud-alert-outline"
+        }
+      },
       "web_access_url": {
         "default": "mdi:web"
       }

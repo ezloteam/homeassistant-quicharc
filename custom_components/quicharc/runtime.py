@@ -77,6 +77,29 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION: Final = 1
 RETRY_DELAY: Final = timedelta(minutes=5)
+# Why the home has, or hasn't, a grant from the service. Without a grant the
+# agent runs but has no edges to connect to, so this is what explains it.
+GRANT_STATUSES: Final = [
+    "waiting",
+    "ready",
+    "subscription_required",
+    "subscription_lapsed",
+    "sign_in_required",
+    "update_required",
+    "clock_skew",
+    "error",
+]
+_GRANT_PROBLEMS: Final = {
+    "subscription_required": (
+        "the Ezlo account has no Home Assistant remote access subscription"
+    ),
+    "subscription_lapsed": (
+        "the Ezlo account's Home Assistant remote access subscription has ended"
+    ),
+    "update_required": "the QuicHarc service requires a newer integration",
+    "clock_skew": "this computer's clock is wrong",
+}
+
 # A refresh that runs longer is abandoned and retried: one that never
 # returned would leave no timer, and the grant would silently run out.
 REFRESH_TIMEOUT: Final = 300.0
@@ -176,6 +199,8 @@ class QuicHarcRuntime:
         self.home_key_fingerprint: str | None = None
         self.last_refresh: datetime | None = None
         self.last_refresh_error: str | None = None
+        # Why the home has (or hasn't) a grant: one of GRANT_STATUSES.
+        self.grant_status: str = "waiting"
         self.pairing = PairingManager(self)
         self.lan = LanAdvertiser(hass)
         self._lan_lock = asyncio.Lock()
@@ -390,6 +415,7 @@ class QuicHarcRuntime:
                 _LOGGER.warning(
                     "Can't refresh the QuicHarc grant: %s", self.last_refresh_error
                 )
+                self._set_grant_status("error")
                 self.async_notify()
 
     async def _async_refresh_config(self, span: AnySpan) -> None:
@@ -418,6 +444,7 @@ class QuicHarcRuntime:
             self.last_refresh_error = str(err)
             span.set_error(f"reauth: {err}")
             next_refresh = None
+            self._set_grant_status("sign_in_required")
             if not self._session_expired:
                 self._session_expired = True
                 _LOGGER.warning(
@@ -429,12 +456,16 @@ class QuicHarcRuntime:
             self.last_refresh_error = str(err)
             span.set_error(f"reauth: {err}")
             _LOGGER.warning("Ezlo session is no longer valid: %s", err)
+            self._set_grant_status("sign_in_required")
             self.entry.async_start_reauth(self.hass)
         except SubscriptionRequired as err:
             self.last_refresh_error = str(err)
             span.set_error(f"not entitled: {err}")
             span.set_attribute("quicharc.entitlement", err.entitlement)
             self._raise_subscription_issue(err)
+            self._set_grant_status(
+                "subscription_lapsed" if err.lapsed else "subscription_required"
+            )
         except UpdateRequired as err:
             # Retrying won't help until the integration is updated, which
             # restarts it; a slow check notices a lowered minimum.
@@ -442,6 +473,7 @@ class QuicHarcRuntime:
             span.set_error(f"update required: {err}")
             span.set_attribute("quicharc.update.minimum_version", err.minimum_version)
             next_refresh = dt_util.utcnow() + UPDATE_REQUIRED_RETRY
+            self._set_grant_status("update_required")
             async_raise(
                 self.hass,
                 ISSUE_UPDATE_REQUIRED,
@@ -458,6 +490,7 @@ class QuicHarcRuntime:
             self.last_refresh_error = str(err)
             span.set_error(f"clock skew: {err}")
             self._raise_clock_skew(self.api.clock_skew)
+            self._set_grant_status("clock_skew")
         except (
             AgentError,
             QuicHarcApiError,
@@ -468,10 +501,12 @@ class QuicHarcRuntime:
             self.last_refresh_error = str(err)
             span.record_exception(err)
             _LOGGER.warning("Can't refresh the QuicHarc grant: %s", err)
+            self._set_grant_status("error")
         else:
             self.home_config = grant
             self.last_refresh = dt_util.utcnow()
             self.last_refresh_error = None
+            self._set_grant_status("ready")
             async_clear(self.hass, ISSUE_SUBSCRIPTION_LAPSED)
             async_clear(self.hass, ISSUE_SUBSCRIPTION_REQUIRED)
             async_clear(self.hass, ISSUE_UPDATE_REQUIRED)
@@ -687,6 +722,25 @@ class QuicHarcRuntime:
                 "recommended_version": recommended,
             },
         )
+
+    @callback
+    def _set_grant_status(self, status: str) -> None:
+        """Record why the home has or hasn't a grant; log each change.
+
+        The problems below are otherwise only repairs, and the agent keeps
+        running without edges, so the log has to say why nothing connects.
+        """
+        previous, self.grant_status = self.grant_status, status
+        if status == previous:
+            return
+        if problem := _GRANT_PROBLEMS.get(status):
+            _LOGGER.warning(
+                "QuicHarc can't connect: %s, so the service issues no grant and "
+                "the agent has no edge to connect to. See Settings > Repairs",
+                problem,
+            )
+        elif status == "ready" and previous != "waiting":
+            _LOGGER.info("QuicHarc has a grant again and can connect")
 
     @callback
     def _raise_subscription_issue(self, err: SubscriptionRequired) -> None:

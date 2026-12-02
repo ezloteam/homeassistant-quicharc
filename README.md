@@ -37,7 +37,7 @@ QuicHarc then downloads its agent, checks its signature, registers this Home Ass
 - **Require Ezlo sign-in for web access** (switch, off by default): browsers must also sign in with your Ezlo account before they reach Home Assistant's login. Turning it on applies at once; turning it off applies within seconds.
 - **Ezlo device sync** (switch, off by default): lets Ezlo's cloud see and control your Home Assistant devices. Ezlo's cloud gets a Home Assistant token only while this switch is on, and the token lasts 30 days before it's replaced. Turning it off withdraws that access and deletes its token.
 - **Notifications:** with Ezlo device sync on, `notify.quicharc` sends a notification to your phone through Ezlo.
-- **Status:** the integration's device shows the agent, the connection to Ezlo, its round-trip time, the active path to your devices (local, direct or relay), the number of connected devices, whether Home Assistant sees real client addresses, and the **Web access URL** while web access is on and usable.
+- **Status:** the integration's device shows **Remote access** (Ready, or why not: needs a subscription, subscription ended, sign in again, update required, clock is wrong, can't reach the service), the agent, the connection to Ezlo, its round-trip time, the active path to your devices (local, direct or relay), the number of connected devices, whether Home Assistant sees real client addresses, and the **Web access URL** while web access is on and usable.
 
 ## Repairs
 

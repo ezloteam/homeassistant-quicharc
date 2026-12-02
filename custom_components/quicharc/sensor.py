@@ -1,4 +1,4 @@
-"""Diagnostic sensors: edge connection, active path, devices, round-trip time, web URL."""
+"""Diagnostic sensors: remote access, edge connection, path, devices, round-trip, web URL."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import QuicHarcConfigEntry
 from .entity import QuicHarcEntity
+from .runtime import GRANT_STATUSES
 
 EDGE_STATES = ["disconnected", "connecting", "connected"]
 PATHS = ["none", "lan", "direct", "relay"]
@@ -29,6 +30,7 @@ async def async_setup_entry(
     runtime = entry.runtime_data
     async_add_entities(
         [
+            RemoteAccessSensor(runtime),
             EdgeConnectionSensor(runtime),
             ActivePathSensor(runtime),
             ConnectedDevicesSensor(runtime),
@@ -36,6 +38,36 @@ async def async_setup_entry(
             WebAccessUrlSensor(runtime),
         ]
     )
+
+
+class RemoteAccessSensor(QuicHarcEntity, SensorEntity):
+    """Whether the service grants this home remote access, and if not, why.
+
+    Without a grant the agent runs but has no edge to connect to; this is
+    what tells "no subscription" or "sign in again" apart from a network fault.
+    """
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = GRANT_STATUSES
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, runtime) -> None:
+        """Initialize."""
+        super().__init__(runtime, "remote_access")
+
+    @property
+    def native_value(self) -> str:
+        """Return the grant status."""
+        return self.runtime.grant_status
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the last refresh and its error."""
+        last = self.runtime.last_refresh
+        return {
+            "last_refresh": last.isoformat() if last else None,
+            "last_error": self.runtime.last_refresh_error,
+        }
 
 
 class EdgeConnectionSensor(QuicHarcEntity, SensorEntity):

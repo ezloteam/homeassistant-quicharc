@@ -70,6 +70,7 @@ async def async_get_config_entry_diagnostics(
                 "last_refresh": runtime.last_refresh.isoformat()
                 if runtime.last_refresh
                 else None,
+                "grant_status": runtime.grant_status,
                 "last_refresh_error": runtime.last_refresh_error,
                 "config": None
                 if config is None

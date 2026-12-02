@@ -65,6 +65,19 @@
       }
     },
     "sensor": {
+      "remote_access": {
+        "name": "Remote access",
+        "state": {
+          "waiting": "Waiting",
+          "ready": "Ready",
+          "subscription_required": "Needs a subscription",
+          "subscription_lapsed": "Subscription ended",
+          "sign_in_required": "Sign in again",
+          "update_required": "Update required",
+          "clock_skew": "Clock is wrong",
+          "error": "Can't reach the service"
+        }
+      },
       "edge_connection": {
         "name": "Edge connection",
         "state": {

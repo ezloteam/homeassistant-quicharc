@@ -26,6 +26,7 @@ ignore = ["E501"]
 "tests/test_token_refresh.py" = ["F811"]
 "tests/test_review_fixes.py" = ["F811"]
 "tests/test_version_compat.py" = ["F811"]
+"tests/test_grant_status.py" = ["F811"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["custom_components.quicharc", "homeassistant"]
