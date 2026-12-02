@@ -8,12 +8,13 @@ minutes for hours. These tests pin the behaviour that replaces that.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from unittest.mock import patch
 
 import pytest
 
-from custom_components.quicharc import oauth
+from custom_components.quicharc import oauth, runtime as runtime_module
 from custom_components.quicharc.api import QuicHarcConnectionError
 from custom_components.quicharc.const import ENVIRONMENTS
 from homeassistant.core import HomeAssistant
@@ -175,3 +176,50 @@ async def test_rate_limited_refresh_is_not_a_dead_session(
     assert not hass.config_entries.flow.async_progress_by_handler(entry.domain)
     assert runtime._unsub_refresh is not None
     assert not runtime.api.session_expired
+
+
+async def test_stalled_token_request_is_retried(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """A token request with no answer is given up after a while and retried."""
+    entry = setup_entry
+    runtime = entry.runtime_data
+    stall = asyncio.Event()
+    calls = 0
+
+    async def side_effect(method, url, data):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await stall.wait()
+        return AiohttpClientMockResponse(method, url, status=200, json=_rotated(1))
+
+    mock_service.post(TOKEN_URL, side_effect=side_effect)
+    _expire_access_token(hass, entry)
+
+    with patch.object(oauth, "TOKEN_REQUEST_TIMEOUT", 0.05):
+        await runtime.async_refresh_config()
+
+    assert calls == 2
+    assert entry.data["token"]["refresh_token"] == "refresh-1"
+    assert runtime.last_refresh_error is None
+
+
+async def test_stalled_refresh_still_schedules_the_next(
+    hass: HomeAssistant, setup_entry
+) -> None:
+    """A refresh that never returns is abandoned, and a retry is armed."""
+    runtime = setup_entry.runtime_data
+    stall = asyncio.Event()
+
+    async def hang(*args, **kwargs):
+        await stall.wait()
+
+    with (
+        patch.object(runtime_module, "REFRESH_TIMEOUT", 0.05),
+        patch.object(runtime.api, "async_issue_home_grant", side_effect=hang),
+    ):
+        await runtime.async_refresh_config(None)
+
+    assert "longer than" in runtime.last_refresh_error
+    assert runtime._unsub_refresh is not None

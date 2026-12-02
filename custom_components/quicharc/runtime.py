@@ -77,6 +77,9 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION: Final = 1
 RETRY_DELAY: Final = timedelta(minutes=5)
+# A refresh that runs longer is abandoned and retried: one that never
+# returned would leave no timer, and the grant would silently run out.
+REFRESH_TIMEOUT: Final = 300.0
 # How often a home the service refuses as too old checks again.
 UPDATE_REQUIRED_RETRY: Final = timedelta(hours=12)
 # Store key: the owner turned Ezlo device sync on in this Home Assistant.
@@ -372,7 +375,22 @@ class QuicHarcRuntime:
             root=_now is not None,
             attributes={"quicharc.trigger": "schedule" if _now else None},
         ) as span:
-            await self._async_refresh_config(span)
+            deadline = asyncio.timeout(REFRESH_TIMEOUT)
+            try:
+                async with deadline:
+                    await self._async_refresh_config(span)
+            except TimeoutError:
+                if not deadline.expired():
+                    raise
+                # Cancelling it ran its finally, which armed the retry.
+                self.last_refresh_error = (
+                    f"grant refresh took longer than {REFRESH_TIMEOUT:.0f} s"
+                )
+                span.set_error(self.last_refresh_error)
+                _LOGGER.warning(
+                    "Can't refresh the QuicHarc grant: %s", self.last_refresh_error
+                )
+                self.async_notify()
 
     async def _async_refresh_config(self, span: AnySpan) -> None:
         if self._unsub_refresh:

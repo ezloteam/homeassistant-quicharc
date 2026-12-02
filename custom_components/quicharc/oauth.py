@@ -11,7 +11,7 @@ import asyncio
 import logging
 from typing import Any, Final, NoReturn, cast
 
-from aiohttp import ClientError, ClientResponseError
+from aiohttp import ClientError, ClientResponseError, ServerTimeoutError
 from yarl import URL
 
 from homeassistant.core import HomeAssistant, callback
@@ -43,6 +43,8 @@ _LOGGER = logging.getLogger(__name__)
 # Seconds before each retry of a refresh that failed in a way that may hide a
 # rotation cloud/login already made; kept short to stay in its reuse grace.
 REFRESH_RETRY_DELAYS: Final = (1.0, 3.0)
+# One call to cloud/login's token endpoint; a stalled one counts as lost.
+TOKEN_REQUEST_TIMEOUT: Final = 30.0
 
 
 def _retryable(err: ClientError) -> bool:
@@ -156,9 +158,17 @@ class EzloOAuth2Implementation(config_entry_oauth2_flow.LocalOAuth2Implementatio
             },
         ) as span:
             headers = trace_headers()
-            if not headers:
-                return await super()._token_request(data)
-            return await self._traced_token_request(data, headers, span)
+            try:
+                async with asyncio.timeout(TOKEN_REQUEST_TIMEOUT):
+                    if not headers:
+                        return await super()._token_request(data)
+                    return await self._traced_token_request(data, headers, span)
+            except TimeoutError as err:
+                # A ClientError, so it is retried like any lost answer.
+                span.set_error("timed out")
+                raise ServerTimeoutError(
+                    f"cloud/login didn't answer within {TOKEN_REQUEST_TIMEOUT:.0f} s"
+                ) from err
 
     async def _traced_token_request(
         self, data: dict, headers: dict[str, str], span: AnySpan
