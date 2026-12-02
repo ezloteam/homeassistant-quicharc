@@ -117,6 +117,7 @@
           "subscription_lapsed": "Subscription ended",
           "sign_in_required": "Sign in again",
           "update_required": "Update required",
+          "home_removed": "Home removed",
           "clock_skew": "Clock is wrong",
           "error": "Can't reach the service"
         }
@@ -272,6 +273,10 @@
     "update_required": {
       "title": "Update QuicHarc to restore remote access",
       "description": "Ezlo no longer accepts this version of QuicHarc's remote access agent: it needs agent {minimum_version} or newer, and this installation runs QuicHarc {version} with agent {agent_version}. Remote access stays off until you update the QuicHarc integration (Marketplace in the sidebar, or HACS before Home Assistant 2026.11) and restart Home Assistant. Waiting or retrying won't help."
+    },
+    "home_removed": {
+      "title": "QuicHarc's home was removed",
+      "description": "Ezlo no longer has this Home Assistant's QuicHarc home, so remote access is off. Usually another installation of this Home Assistant, such as a restored backup or a cloned machine, set up QuicHarc since and replaced it; it can also have been deleted from the Ezlo account. To use remote access on this installation, delete QuicHarc under Settings > Devices & services and add it again. If the other installation is the one you use, delete QuicHarc here instead."
     }
   },
   "exceptions": {

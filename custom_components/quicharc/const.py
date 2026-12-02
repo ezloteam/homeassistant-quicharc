@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Final
 
 DOMAIN: Final = "quicharc"
-VERSION: Final = "0.2.26"
+VERSION: Final = "0.2.27"
 
 EVENT_NOTIFICATION: Final = "quicharc_notification"
 
@@ -69,6 +69,7 @@ ISSUE_UNSUPPORTED_ARCH: Final = "unsupported_arch"
 ISSUE_CLOCK_SKEW: Final = "clock_skew"
 ISSUE_AGENT_UPDATE_RECOMMENDED: Final = "agent_update_recommended"
 ISSUE_UPDATE_REQUIRED: Final = "update_required"
+ISSUE_HOME_REMOVED: Final = "home_removed"
 ISSUE_RESTART_REQUIRED: Final = "restart_required"
 ISSUE_HTTP_CONFIG_MANUAL: Final = "http_config_manual"
 # The account had remote access and lost it; subscription_required when it

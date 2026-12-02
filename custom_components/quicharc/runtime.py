@@ -32,6 +32,7 @@ from .agent_client import AgentError
 from .api import (
     ClockSkewError,
     HomeGrant,
+    HomeRemoved,
     IceServer,
     QuicHarcApi,
     QuicHarcApiError,
@@ -54,6 +55,7 @@ from .const import (
     ISSUE_AGENT_UPDATE_RECOMMENDED,
     ISSUE_AGENT_VERIFY_FAILED,
     ISSUE_CLOCK_SKEW,
+    ISSUE_HOME_REMOVED,
     ISSUE_IDENTITY_CONFLICT,
     ISSUE_SUBSCRIPTION_LAPSED,
     ISSUE_SUBSCRIPTION_REQUIRED,
@@ -86,6 +88,7 @@ GRANT_STATUSES: Final = [
     "subscription_lapsed",
     "sign_in_required",
     "update_required",
+    "home_removed",
     "clock_skew",
     "error",
 ]
@@ -97,6 +100,10 @@ _GRANT_PROBLEMS: Final = {
         "the Ezlo account's Home Assistant remote access subscription has ended"
     ),
     "update_required": "the QuicHarc service requires a newer integration",
+    "home_removed": (
+        "this home was removed from the Ezlo account, usually because another "
+        "installation of this Home Assistant set up QuicHarc since"
+    ),
     "clock_skew": "this computer's clock is wrong",
 }
 
@@ -488,6 +495,20 @@ class QuicHarcRuntime:
                     "minimum_version": err.minimum_version or "a newer version",
                 },
             )
+        except HomeRemoved as err:
+            # Retrying won't bring it back; only adding QuicHarc again does.
+            # A slow check still notices if the service restores it.
+            self.last_refresh_error = str(err)
+            span.set_error(f"home removed: {err}")
+            next_refresh = dt_util.utcnow() + UPDATE_REQUIRED_RETRY
+            async_raise(
+                self.hass,
+                ISSUE_HOME_REMOVED,
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=ISSUE_HOME_REMOVED,
+            )
+            self._set_grant_status("home_removed")
         except ClockSkewError as err:
             self.last_refresh_error = str(err)
             span.set_error(f"clock skew: {err}")
@@ -512,6 +533,7 @@ class QuicHarcRuntime:
             async_clear(self.hass, ISSUE_SUBSCRIPTION_LAPSED)
             async_clear(self.hass, ISSUE_SUBSCRIPTION_REQUIRED)
             async_clear(self.hass, ISSUE_UPDATE_REQUIRED)
+            async_clear(self.hass, ISSUE_HOME_REMOVED)
             self._sync_agent_update(grant.recommended_agent_version)
             next_refresh = max(
                 grant.refresh_after, dt_util.utcnow() + MIN_REFRESH_DELAY

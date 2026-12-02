@@ -87,6 +87,14 @@ def _version(value: Any) -> str | None:
     return value if isinstance(value, str) and _VERSION.fullmatch(value) else None
 
 
+class HomeRemoved(QuicHarcApiError):
+    """The service no longer has this home (404 on its grant).
+
+    It was deleted, or replaced by a newer registration from the same Home
+    Assistant instance and owner (a restored backup or a cloned machine).
+    """
+
+
 class UpdateRequired(QuicHarcApiError):
     """426 update_required: the service no longer accepts this version.
 
@@ -396,11 +404,15 @@ class QuicHarcApi:
         }
         if agent_version:
             body["agent_version"] = agent_version
-        return HomeGrant.from_dict(
-            await self._request(
+        try:
+            data = await self._request(
                 "POST", f"/homes/{home_id}/grant", body, route="/homes/{id}/grant"
             )
-        )
+        except QuicHarcApiError as err:
+            if type(err) is QuicHarcApiError and err.status == 404:
+                raise HomeRemoved(err.status, err.code) from err
+            raise
+        return HomeGrant.from_dict(data)
 
     async def async_set_web_access(self, home_id: str, enabled: bool) -> None:
         """Turn web access on or off."""

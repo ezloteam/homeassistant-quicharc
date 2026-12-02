@@ -11,7 +11,8 @@
           "sign_in_required": "mdi:cloud-alert-outline",
           "update_required": "mdi:cloud-alert-outline",
           "clock_skew": "mdi:cloud-alert-outline",
-          "error": "mdi:cloud-alert-outline"
+          "error": "mdi:cloud-alert-outline",
+          "home_removed": "mdi:cloud-alert-outline"
         }
       },
       "web_access_url": {
