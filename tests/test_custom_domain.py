@@ -329,3 +329,33 @@ async def test_the_domain_is_polled_until_active(
     await hass.async_block_till_done()
     assert hass.config.external_url == QUICHARC_URL
     assert _issue(hass) is not None
+
+
+async def test_check_now_on_an_active_domain_waits_for_the_result(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """The service checks in the background: show that check, not the last one.
+
+    Field-tested 2026-12-06: with the CNAME gone, Check now answered the
+    previous check's "active" at once, and the result came seconds later.
+    """
+    mock_service.get(DOMAIN_URL, json=_domain("active"))
+    result = await _open(hass, setup_entry)
+    assert result["step_id"] == "domain_active"
+
+    fresh = {**_domain("error", "cname_wrong"), "checked_at": "2099-01-01T00:00:00Z"}
+    mock_service.clear_requests()
+    mock_service.post(f"{DOMAIN_URL}/check", status=202, json=_domain("active"))
+    mock_service.get(DOMAIN_URL, json=fresh)
+    with patch("custom_components.quicharc.custom_domain.CHECK_POLL", 0.01):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "domain_check"}
+        )
+        if result["type"] is FlowResultType.SHOW_PROGRESS:
+            await hass.async_block_till_done()
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"]
+            )
+    assert result["step_id"] == "domain_status"
+    assert result["description_placeholders"]["state"] == "Not working"
+    assert _issue(hass) is not None

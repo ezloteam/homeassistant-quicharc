@@ -11,11 +11,13 @@ why.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta
 import re
 from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult
 from homeassistant.helpers.selector import TextSelector
+from homeassistant.util import dt as dt_util
 
 from .api import (
     CustomDomain,
@@ -117,6 +119,11 @@ def placeholders(domain: CustomDomain) -> dict[str, str]:
         "records": records_text(domain),
         "url": domain.active_url or f"https://{domain.domain}",
     }
+
+
+def _checked_since(domain: CustomDomain, moment: datetime) -> bool:
+    """Whether the service checked the domain at or after moment."""
+    return domain.checked_at is not None and domain.checked_at >= moment
 
 
 def _error(err: Exception) -> str:
@@ -242,8 +249,14 @@ class DomainStepsMixin:
         return self.async_show_progress_done(next_step_id="domain_status")  # type: ignore[attr-defined]
 
     async def _async_check(self, runtime: QuicHarcRuntime) -> CustomDomain | None:
-        """Start a check, then poll until the state moves on or CHECK_WAIT passes."""
+        """Start a check, then poll until its result is in or CHECK_WAIT passes.
+
+        The service checks in the background (202), so the first answer can
+        still be the previous check's. Its result is in once checked_at is
+        newer than the press (in the service's clock), or the state moved.
+        """
         with runtime.telemetry.span("domain.check") as span:
+            pressed = dt_util.utcnow() - timedelta(seconds=runtime.api.clock_skew or 0)
             try:
                 domain = await runtime.api.async_check_domain(runtime.home_id)
                 if domain is None:
@@ -251,9 +264,7 @@ class DomainStepsMixin:
                 before = (domain.state, domain.error_code)
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + CHECK_WAIT
-                while (
-                    domain.state not in ("active", "error") and loop.time() < deadline
-                ):
+                while not _checked_since(domain, pressed) and loop.time() < deadline:
                     await asyncio.sleep(CHECK_POLL)
                     domain = await runtime.api.async_domain(runtime.home_id) or domain
                     if (domain.state, domain.error_code) != before:
