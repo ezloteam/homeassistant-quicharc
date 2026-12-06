@@ -159,6 +159,7 @@
             "state": {
               "quicharc": "This web address",
               "own": "Your own address",
+              "nabu_casa": "Home Assistant Cloud",
               "unset": "Not set"
             }
           }

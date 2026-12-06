@@ -8,6 +8,8 @@ internal addresses.
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 
 from custom_components.quicharc import async_remove_entry
@@ -106,6 +108,10 @@ async def test_the_users_own_external_url_is_kept(
     await _switch(hass, mock_service, True)
     assert hass.config.external_url == "https://ha.example.org"
     assert hass.states.get(WEB_URL_SENSOR).attributes["external_url"] == "own"
+    diagnostics = await async_get_config_entry_diagnostics(hass, setup_entry)
+    assert diagnostics["service"]["web"]["external_url"] == "own"
+    assert diagnostics["service"]["web"]["own_external_url"] == "https://ha.example.org"
+    assert diagnostics["service"]["web"]["external_url_written"] is False
 
     await _switch(hass, mock_service, False)
     assert hass.config.external_url == "https://ha.example.org"
@@ -162,3 +168,37 @@ async def test_removing_quicharc_clears_its_external_url(
     mock_service.delete(f"{API}/homes/{HOME_ID}", status=204)
     await async_remove_entry(hass, setup_entry)
     assert hass.config.external_url is None
+
+
+async def test_nabu_casa_remote_access_is_kept(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """With Home Assistant Cloud's remote URL on, webhooks already work: leave it."""
+    with patch(
+        "custom_components.quicharc.external_url.nabu_casa_url",
+        return_value="https://abc.ui.nabu.casa",
+    ):
+        await _switch(hass, mock_service, True)
+        assert hass.config.external_url is None
+        attributes = hass.states.get(WEB_URL_SENSOR).attributes
+        assert attributes["external_url"] == "nabu_casa"
+        await _switch(hass, mock_service, False)
+        assert hass.config.external_url is None
+
+
+def test_nabu_casa_url_reads_the_cloud_state(hass: HomeAssistant) -> None:
+    """Remote URL only while signed in to Home Assistant Cloud with remote on."""
+    from types import SimpleNamespace
+
+    from custom_components.quicharc.external_url import nabu_casa_url
+
+    assert nabu_casa_url(hass) is None
+    prefs = SimpleNamespace(remote_enabled=True, remote_domain="abc.ui.nabu.casa")
+    cloud = SimpleNamespace(is_logged_in=True, client=SimpleNamespace(prefs=prefs))
+    hass.data["cloud"] = cloud
+    assert nabu_casa_url(hass) == "https://abc.ui.nabu.casa"
+    prefs.remote_enabled = False
+    assert nabu_casa_url(hass) is None
+    prefs.remote_enabled = True
+    cloud.is_logged_in = False
+    assert nabu_casa_url(hass) is None

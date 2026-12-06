@@ -76,6 +76,11 @@ async def async_get_config_entry_diagnostics(
                 "web": {
                     "url": runtime.web_url,
                     "external_url": external_url_status(hass, runtime.web_url),
+                    # The user's own address, shown so support can see why
+                    # QuicHarc left it alone.
+                    "own_external_url": hass.config.external_url
+                    if external_url_status(hass, runtime.web_url) == "own"
+                    else None,
                     "external_url_written": bool(runtime.data.get("external_url")),
                     "webhooks": "through the edge without Ezlo sign-in"
                     if runtime.web_url
