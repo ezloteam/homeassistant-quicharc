@@ -212,7 +212,7 @@ def _mock_backup_lists(mock: AiohttpClientMocker) -> None:
                     "count": len(mine),
                     "bytes": sum(b.get("size", 0) for b in mine),
                 },
-                "limits": {"max_bytes": 53687091200, "retention_days": 90},
+                "limits": {"max_age_days": 90, "max_bytes": 53687091200},
             },
         )
 

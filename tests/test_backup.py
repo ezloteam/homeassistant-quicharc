@@ -360,7 +360,10 @@ async def test_diagnostics_show_usage_against_the_cap(
     diagnostics = await async_get_config_entry_diagnostics(hass, setup_entry)
     backups = diagnostics["backups"]
     assert backups["count"] == 1
-    assert backups["retention"] == "Kept for 90 days, up to 50 GB"
+    assert backups["max_age_days"] == 90
+    assert backups["retention"] == (
+        "Backups are kept for 90 days. Your most recent backup is always kept."
+    )
     assert backups["max_bytes"] == 53687091200
     assert backups["used"] == "1 backup, 0.00 of 50 GB"
 

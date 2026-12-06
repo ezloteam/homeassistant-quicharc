@@ -363,7 +363,7 @@ class BackupUsage:
 
     count: int
     bytes: int
-    max_backups: int | None
+    max_age_days: int | None
     max_bytes: int | None
 
     @classmethod
@@ -374,7 +374,7 @@ class BackupUsage:
         return cls(
             count=int(usage.get("count") or 0),
             bytes=int(usage.get("bytes") or 0),
-            max_backups=limits.get("max_backups"),
+            max_age_days=limits.get("max_age_days"),
             max_bytes=limits.get("max_bytes"),
         )
 

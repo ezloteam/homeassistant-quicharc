@@ -137,7 +137,9 @@ async def _backups(runtime: Any) -> dict[str, Any]:
         "count": usage.count,
         "bytes": usage.bytes,
         "max_bytes": usage.max_bytes,
-        "retention": "Kept for 90 days, up to 50 GB",
+        "max_age_days": usage.max_age_days,
+        "retention": f"Backups are kept for {usage.max_age_days or 90} days. Your "
+        "most recent backup is always kept.",
         "used": f"{usage.count} backup{'' if usage.count == 1 else 's'}, "
         f"{usage.bytes / 2**30:.2f} of "
         f"{(usage.max_bytes or 50 * 2**30) / 2**30:.0f} GB",
