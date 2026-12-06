@@ -38,6 +38,7 @@ from .api import (
     QuicHarcConnectionError,
     is_session_expired,
 )
+from .backup import async_notify_backup_listeners
 from .const import (
     CONF_AUTO_APPROVE_OWNER,
     CONF_EDIT_HTTP_CONFIG,
@@ -247,6 +248,11 @@ async def _async_setup_entry(
         if restart and status is http_config.Status.EDITABLE:
             _async_restart_for_http(hass, telemetry)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    # Home Assistant's backup integration lists Ezlo cloud while this entry
+    # is loaded.
+    entry.async_on_unload(
+        entry.async_on_state_change(lambda: async_notify_backup_listeners(hass))
+    )
     return True
 
 

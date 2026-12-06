@@ -42,6 +42,7 @@ from .const import (
     environment_for_implementation,
     implementation_domain,
 )
+from .custom_domain import DomainStepsMixin
 from .http_setup import async_ensure_http_config
 from .oauth import (
     async_get_environment,
@@ -332,15 +333,15 @@ class QuicHarcFlowHandler(
             )
 
 
-class QuicHarcOptionsFlow(SharingStepsMixin, OptionsFlow):
-    """Options: settings, and sharing the home with other people."""
+class QuicHarcOptionsFlow(SharingStepsMixin, DomainStepsMixin, OptionsFlow):
+    """Options: settings, sharing the home, and the home's own domain."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Offer the settings and the sharing steps."""
         return self.async_show_menu(
-            step_id="init", menu_options=["settings", "share", "members"]
+            step_id="init", menu_options=["settings", "share", "members", "domain"]
         )
 
     async def async_step_settings(

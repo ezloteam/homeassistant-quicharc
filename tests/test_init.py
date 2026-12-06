@@ -188,6 +188,36 @@ def _mock_members(mock: AiohttpClientMocker) -> None:
         )
 
     mock.get(f"{API}/homes/{HOME_ID}/members", side_effect=list_members)
+    _mock_backup_lists(mock)
+
+
+def _mock_backup_lists(mock: AiohttpClientMocker) -> None:
+    """Ezlo cloud backup lists; tests add service Backup dicts to mock.backups."""
+    if not hasattr(mock, "backups"):
+        mock.backups = []
+
+    async def owner_backups(method, url, data):
+        return AiohttpClientMockResponse(
+            method, url, json={"backups": list(mock.backups)}
+        )
+
+    async def home_backups(method, url, data):
+        mine = [b for b in mock.backups if b.get("home_id") == HOME_ID]
+        return AiohttpClientMockResponse(
+            method,
+            url,
+            json={
+                "backups": mine,
+                "usage": {
+                    "count": len(mine),
+                    "bytes": sum(b.get("size", 0) for b in mine),
+                },
+                "limits": {"max_bytes": 53687091200, "retention_days": 90},
+            },
+        )
+
+    mock.get(f"{API}/backups", side_effect=owner_backups)
+    mock.get(f"{API}/homes/{HOME_ID}/backups", side_effect=home_backups)
 
 
 DEVICE_SYNC_ENROLLMENT = {

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
 from . import QuicHarcConfigEntry
+from .api import QuicHarcApiError, QuicHarcConnectionError
 from .const import SERVICE_NAME
 from .external_url import external_url_status
 
@@ -45,6 +47,7 @@ async def async_get_config_entry_diagnostics(
     runtime = entry.runtime_data
     supervisor = runtime.supervisor
     config = runtime.home_config
+    backups = await _backups(runtime)
     return async_redact_data(
         {
             "entry": {"data": dict(entry.data), "options": dict(entry.options)},
@@ -82,6 +85,9 @@ async def async_get_config_entry_diagnostics(
                     if external_url_status(hass, runtime.web_url) == "own"
                     else None,
                     "external_url_written": bool(runtime.data.get("external_url")),
+                    "custom_domain": domain.as_dict()
+                    if (domain := runtime.custom_domain)
+                    else None,
                     "webhooks": "through the edge without Ezlo sign-in"
                     if runtime.web_url
                     else "off",
@@ -101,6 +107,7 @@ async def async_get_config_entry_diagnostics(
                     "revocations": len(config.revocations),
                 },
             },
+            "backups": backups,
             "lan": None
             if runtime.lan.advertised is None
             else {
@@ -113,6 +120,31 @@ async def async_get_config_entry_diagnostics(
         },
         TO_REDACT,
     )
+
+
+async def _backups(runtime: Any) -> dict[str, Any]:
+    """Ezlo cloud backups: this home's usage against the cap."""
+    if not runtime.home_id:
+        return {"error": "no home"}
+    try:
+        async with asyncio.timeout(10):
+            stored, usage = await runtime.api.async_home_backups(runtime.home_id)
+    except (QuicHarcApiError, QuicHarcConnectionError, TimeoutError) as err:
+        return {"error": str(err) or type(err).__name__}
+    except Exception as err:
+        return {"error": f"{type(err).__name__}: {err}"}
+    return {
+        "count": usage.count,
+        "bytes": usage.bytes,
+        "max_bytes": usage.max_bytes,
+        "retention": "Kept for 90 days, up to 50 GB",
+        "used": f"{usage.count} backup{'' if usage.count == 1 else 's'}, "
+        f"{usage.bytes / 2**30:.2f} of "
+        f"{(usage.max_bytes or 50 * 2**30) / 2**30:.0f} GB",
+        "backups": [
+            {"backup_id": b.backup_id, "state": b.state, "size": b.size} for b in stored
+        ],
+    }
 
 
 def _telemetry(telemetry: Any) -> dict[str, Any]:

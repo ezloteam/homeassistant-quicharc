@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Final
 
 DOMAIN: Final = "quicharc"
-VERSION: Final = "0.2.29"
+VERSION: Final = "0.2.30"
 
 EVENT_NOTIFICATION: Final = "quicharc_notification"
 
@@ -70,6 +70,10 @@ ISSUE_CLOCK_SKEW: Final = "clock_skew"
 ISSUE_AGENT_UPDATE_RECOMMENDED: Final = "agent_update_recommended"
 ISSUE_UPDATE_REQUIRED: Final = "update_required"
 ISSUE_HOME_REMOVED: Final = "home_removed"
+# The home's own domain stopped working (HARC-8).
+ISSUE_DOMAIN_BROKEN: Final = "domain_broken"
+# Ezlo cloud refused a backup because it isn't encrypted (HARC-6).
+ISSUE_BACKUP_NOT_ENCRYPTED: Final = "backup_not_encrypted"
 ISSUE_RESTART_REQUIRED: Final = "restart_required"
 ISSUE_HTTP_CONFIG_MANUAL: Final = "http_config_manual"
 # The account had remote access and lost it; subscription_required when it

@@ -16,7 +16,10 @@ from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import instance_id, issue_registry as ir
-from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_point_in_utc_time,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -32,6 +35,7 @@ from .agent_binary import (
 from .agent_client import AgentError
 from .api import (
     ClockSkewError,
+    CustomDomain,
     HomeGrant,
     HomeRemoved,
     IceServer,
@@ -56,6 +60,7 @@ from .const import (
     ISSUE_AGENT_UPDATE_RECOMMENDED,
     ISSUE_AGENT_VERIFY_FAILED,
     ISSUE_CLOCK_SKEW,
+    ISSUE_DOMAIN_BROKEN,
     ISSUE_HOME_REMOVED,
     ISSUE_IDENTITY_CONFLICT,
     ISSUE_SUBSCRIPTION_LAPSED,
@@ -65,6 +70,7 @@ from .const import (
     SERVICE_PEER_ALIASES,
     VERSION,
 )
+from .custom_domain import placeholders as domain_placeholders
 from .external_url import async_sync_external_url
 from .issues import active_issues, async_clear, async_raise
 from .lan import LanAdvertiser
@@ -111,6 +117,10 @@ _GRANT_PROBLEMS: Final = {
 
 # A refresh that runs longer is abandoned and retried: one that never
 # returned would leave no timer, and the grant would silently run out.
+# How often to ask for the home's own domain: while its setup runs, and
+# once it's active or broken.
+DOMAIN_POLL_SETUP: Final = 120.0
+DOMAIN_POLL_STEADY: Final = 900.0
 REFRESH_TIMEOUT: Final = 300.0
 # How often a home the service refuses as too old checks again.
 UPDATE_REQUIRED_RETRY: Final = timedelta(hours=12)
@@ -212,6 +222,8 @@ class QuicHarcRuntime:
         self.grant_status: str = "waiting"
         # Members the home is shared with: Ezlo user uuid -> invite label.
         self.member_labels: dict[str, str] = {}
+        # Ezlo cloud's backup list and when it was read (backup.py).
+        self.backup_cache: tuple[float, dict[str, Any]] | None = None
         self.pairing = PairingManager(self)
         self.lan = LanAdvertiser(hass)
         self._lan_lock = asyncio.Lock()
@@ -229,6 +241,7 @@ class QuicHarcRuntime:
         )
         self._listeners: list[CALLBACK_TYPE] = []
         self._unsub_refresh: CALLBACK_TYPE | None = None
+        self._unsub_domain_poll: CALLBACK_TYPE | None = None
         self._unsub_gauges: list[Callable[[], None]] = []
         self._stopped = False
         self._session_expired = False
@@ -262,8 +275,109 @@ class QuicHarcRuntime:
         config = self.home_config
         if config is None or not self.web_access or "web" not in config.scopes:
             return None
-        hostname = config.hostname or self.entry.data.get("hostname")
+        if config.domain is not None and (url := config.domain.active_url):
+            return url
+        return self.quicharc_url
+
+    @property
+    def quicharc_url(self) -> str | None:
+        """Return https://<home>.quicharc.ezlo.com, whatever the switch says."""
+        hostname = (
+            self.home_config.hostname if self.home_config else None
+        ) or self.entry.data.get("hostname")
         return f"https://{hostname}" if hostname else None
+
+    @property
+    def custom_domain(self) -> CustomDomain | None:
+        """Return the home's own domain, if it has one."""
+        return self.home_config.domain if self.home_config else None
+
+    async def async_domain_changed(self, domain: CustomDomain | None) -> None:
+        """Take in a domain the options flow set, checked or removed, or a poll saw."""
+        if self.home_config is not None:
+            self.home_config.domain = domain
+        self._sync_domain_issue(domain)
+        self._schedule_domain_poll(domain)
+        await self._async_sync_external_url()
+        self.async_notify()
+
+    @callback
+    def _schedule_domain_poll(self, domain: CustomDomain | None) -> None:
+        """Ask for the domain's state again later, while the home has one.
+
+        Grants come hours apart; without this, a domain that became active,
+        or broke, would reach the external URL and the repair hours late.
+        """
+        if self._unsub_domain_poll:
+            self._unsub_domain_poll()
+            self._unsub_domain_poll = None
+        if domain is None or self._stopped:
+            return
+        delay = (
+            DOMAIN_POLL_STEADY
+            if domain.state in ("active", "error")
+            else DOMAIN_POLL_SETUP
+        )
+
+        @callback
+        def _due(_now: Any) -> None:
+            self._unsub_domain_poll = None
+            self.entry.async_create_background_task(
+                self.hass, self._async_poll_domain(), "quicharc domain poll"
+            )
+
+        self._unsub_domain_poll = async_call_later(self.hass, delay, _due)
+
+    async def _async_poll_domain(self) -> None:
+        known = self.custom_domain
+        if self.home_id is None or known is None:
+            return
+        try:
+            domain = await self.api.async_domain(self.home_id)
+        except (QuicHarcApiError, QuicHarcConnectionError) as err:
+            _LOGGER.debug("Can't check QuicHarc's own domain: %s", err)
+            self._schedule_domain_poll(known)
+            return
+        if domain is None or (domain.state, domain.error_code) != (
+            known.state,
+            known.error_code,
+        ):
+            _LOGGER.info(
+                "QuicHarc's own domain %s: %s",
+                known.domain,
+                domain.state if domain else "removed",
+            )
+            await self.async_domain_changed(domain)
+        else:
+            self._schedule_domain_poll(domain)
+
+    @callback
+    def _sync_domain_issue(self, domain: CustomDomain | None) -> None:
+        """Raise the repair while the domain is broken; clear it otherwise."""
+        if domain is None or domain.state != "error":
+            async_clear(self.hass, ISSUE_DOMAIN_BROKEN)
+            return
+        details = domain_placeholders(domain)
+        if ir.async_get(self.hass).async_get_issue(DOMAIN, ISSUE_DOMAIN_BROKEN) is None:
+            _LOGGER.warning(
+                "QuicHarc's own domain %s isn't working: %s. Web access uses %s "
+                "until it's fixed",
+                domain.domain,
+                details["reason"],
+                self.quicharc_url,
+            )
+        async_raise(
+            self.hass,
+            ISSUE_DOMAIN_BROKEN,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_DOMAIN_BROKEN,
+            translation_placeholders={
+                "domain": domain.domain,
+                "reason": details["reason"],
+                "fallback": self.quicharc_url or "your QuicHarc address",
+            },
+        )
 
     async def async_start(self) -> None:
         """Load state and start the agent."""
@@ -297,6 +411,9 @@ class QuicHarcRuntime:
         if self._unsub_refresh:
             self._unsub_refresh()
             self._unsub_refresh = None
+        if self._unsub_domain_poll:
+            self._unsub_domain_poll()
+            self._unsub_domain_poll = None
         for unsub in self._unsub_gauges:
             unsub()
         self._unsub_gauges = []
@@ -537,6 +654,8 @@ class QuicHarcRuntime:
             async_clear(self.hass, ISSUE_UPDATE_REQUIRED)
             async_clear(self.hass, ISSUE_HOME_REMOVED)
             self._sync_agent_update(grant.recommended_agent_version)
+            self._sync_domain_issue(grant.domain)
+            self._schedule_domain_poll(grant.domain)
             await self._async_sync_external_url()
             next_refresh = max(
                 grant.refresh_after, dt_util.utcnow() + MIN_REFRESH_DELAY

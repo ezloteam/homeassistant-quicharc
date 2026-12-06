@@ -49,7 +49,8 @@
         "menu_options": {
           "settings": "Settings",
           "share": "Share this home",
-          "members": "People you've shared with"
+          "members": "People you've shared with",
+          "domain": "Use your own domain"
         }
       },
       "settings": {
@@ -81,6 +82,38 @@
         "data": {
           "remove": "Remove or withdraw"
         }
+      },
+      "domain": {
+        "title": "Use your own domain",
+        "description": "Reach this Home Assistant at a name you own, such as ha.example.com, instead of {hostname}. You'll create two DNS records at your DNS provider; QuicHarc checks them and gets the certificate. Webhooks and the Ezlo sign-in work the same on your domain. Use a subdomain: a bare domain like example.com can't point here.",
+        "data": {
+          "domain": "Your domain"
+        },
+        "data_description": {
+          "domain": "For example ha.example.com."
+        }
+      },
+      "domain_status": {
+        "title": "Your domain",
+        "description": "**{domain}**: {state}\n\n{reason}\n\nCreate these records at your DNS provider, exactly as shown, then choose Check now:\n\n{records}\n\nQuicHarc keeps checking by itself, every minute for the first hour and then every 10 minutes, so you can close this. Until the domain is active, web access keeps using your QuicHarc address.",
+        "menu_options": {
+          "domain_check": "Check now",
+          "domain_finish": "Done",
+          "domain_remove": "Stop using this domain"
+        }
+      },
+      "domain_active": {
+        "title": "Your domain",
+        "description": "**{domain}** is active: Home Assistant is at {url}, and its external URL uses it when QuicHarc manages that.\n\nKeep these records at your DNS provider. If the CNAME record is removed, QuicHarc stops serving the domain and falls back to your QuicHarc address.\n\n{records}",
+        "menu_options": {
+          "domain_check": "Check now",
+          "domain_finish": "Done",
+          "domain_remove": "Stop using this domain"
+        }
+      },
+      "domain_remove": {
+        "title": "Stop using {domain}",
+        "description": "QuicHarc stops serving {domain} and revokes its certificate. Web access goes back to {hostname}. You can then delete the DNS records."
       }
     },
     "error": {
@@ -89,13 +122,20 @@
       "sharing_unavailable": "Sharing isn't available for this home yet.",
       "cannot_connect": "Couldn't reach the QuicHarc service. Try again in a moment.",
       "auth_failed": "Your Ezlo sign-in has expired. Sign in again, then try again.",
-      "unknown": "Something went wrong. Try again."
+      "unknown": "Something went wrong. Try again.",
+      "invalid_domain": "Enter a domain name you own, such as ha.example.com. A bare domain (example.com) or an Ezlo address can't be used.",
+      "domain_taken": "Another home already uses this domain.",
+      "domain_limit_exceeded": "This home already has another domain. Stop using it first.",
+      "not_entitled": "This Ezlo account has no Home Assistant remote access subscription."
     },
     "abort": {
       "not_loaded": "QuicHarc isn't connected to the Ezlo cloud yet, so the home can't be shared. Try again once Remote access shows Ready.",
       "no_members": "You haven't shared this home with anyone, and no invites are open. Use Share this home to invite someone.",
       "sharing_unavailable": "Sharing isn't available for this home yet.",
       "cannot_connect": "Couldn't reach the QuicHarc service. Try again in a moment."
+    },
+    "progress": {
+      "domain_check": "Checking the DNS records for {domain}. This takes up to a minute."
     }
   },
   "entity": {
@@ -161,6 +201,19 @@
               "own": "Your own address",
               "nabu_casa": "Home Assistant Cloud",
               "unset": "Not set"
+            }
+          },
+          "custom_domain": {
+            "name": "Your domain"
+          },
+          "custom_domain_state": {
+            "name": "Your domain's status",
+            "state": {
+              "pending_dns": "Waiting for the DNS records",
+              "verifying": "Checking the DNS records",
+              "issuing": "Getting a certificate",
+              "active": "Active",
+              "error": "Not working"
             }
           }
         }
@@ -294,6 +347,14 @@
     "home_removed": {
       "title": "QuicHarc's home was removed",
       "description": "Ezlo no longer has this Home Assistant's QuicHarc home, so remote access is off. Usually another installation of this Home Assistant, such as a restored backup or a cloned machine, set up QuicHarc since and replaced it; it can also have been deleted from the Ezlo account. To use remote access on this installation, delete QuicHarc under Settings > Devices & services and add it again. If the other installation is the one you use, delete QuicHarc here instead."
+    },
+    "domain_broken": {
+      "title": "Your domain {domain} isn't working",
+      "description": "{reason}\n\nWeb access uses {fallback} until it's fixed. Open QuicHarc's options and choose Use your own domain to see the DNS records it needs, and Check now once they're right."
+    },
+    "backup_not_encrypted": {
+      "title": "Ezlo cloud only stores encrypted backups",
+      "description": "The backup \"{name}\" wasn't sent to Ezlo cloud because it isn't encrypted. Ezlo cloud never stores a backup it could read.\n\nTo fix it, go to Settings > System > Backups > Backup settings, and under Locations turn on encryption for Ezlo cloud. Keep your encryption key somewhere safe: without it, nobody, including Ezlo, can restore the backup. This repair goes away after the next encrypted backup reaches Ezlo cloud."
     }
   },
   "exceptions": {
@@ -305,6 +366,27 @@
     },
     "gate_not_supported": {
       "message": "Ezlo's service doesn't support this setting yet"
+    },
+    "backup_not_encrypted": {
+      "message": "Ezlo cloud only stores encrypted backups, so this one wasn't uploaded. Turn on encryption for Ezlo cloud under Settings > System > Backups > Backup settings > Locations, and keep your encryption key safe: it's the only way to restore."
+    },
+    "backup_too_large": {
+      "message": "This backup is larger than Ezlo cloud's 50 GB limit. Leave large folders, such as media, out of backups sent to Ezlo cloud."
+    },
+    "backup_not_entitled": {
+      "message": "Ezlo cloud backups need the Home Assistant remote access subscription on this Ezlo account."
+    },
+    "backup_sign_in": {
+      "message": "Your Ezlo sign-in has expired. Re-authenticate QuicHarc, then try the backup again."
+    },
+    "backup_busy": {
+      "message": "Ezlo cloud is already receiving two backups from this home. Try again when they finish."
+    },
+    "backup_size_mismatch": {
+      "message": "Ezlo cloud received a different number of bytes than the backup's size, so it dropped the upload. Try the backup again."
+    },
+    "backup_no_home": {
+      "message": "QuicHarc hasn't finished setting up this home with Ezlo yet. Try the backup again once Remote access shows Ready."
     }
   },
   "services": {

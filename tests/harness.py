@@ -14,6 +14,7 @@ if find_spec("pytest_homeassistant") is not None:
     from pytest_homeassistant.common import (
         MockConfigEntry,
         async_capture_events,
+        async_fire_time_changed,
         async_mock_service,
     )
     from pytest_homeassistant.test_util.aiohttp import (
@@ -26,6 +27,7 @@ else:
     from pytest_homeassistant_custom_component.common import (
         MockConfigEntry,
         async_capture_events,
+        async_fire_time_changed,
         async_mock_service,
     )
     from pytest_homeassistant_custom_component.test_util.aiohttp import (
@@ -41,5 +43,6 @@ __all__ = [
     "AiohttpClientMocker",
     "MockConfigEntry",
     "async_capture_events",
+    "async_fire_time_changed",
     "async_mock_service",
 ]

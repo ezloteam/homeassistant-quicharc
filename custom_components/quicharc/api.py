@@ -32,6 +32,8 @@ class QuicHarcApiError(Exception):
         super().__init__(f"{status} {code}")
         self.status = status
         self.code = code
+        # The error answer's JSON, for errors that carry details.
+        self.body: dict[str, Any] = {}
 
 
 class QuicHarcAuthError(QuicHarcApiError):
@@ -168,6 +170,8 @@ class HomeGrant:
     gate_required: bool = False
     # The agent version the service recommends, when this one is older.
     recommended_agent_version: str | None = None
+    # The home's own domain, when it has one.
+    domain: CustomDomain | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> HomeGrant:
@@ -186,6 +190,7 @@ class HomeGrant:
             ice_servers=[IceServer.from_dict(s) for s in data.get("ice_servers") or []],
             revocations=list(data.get("revocations") or []),
             gate_required=bool(home.get("gate_required", False)),
+            domain=_custom_domain(home.get("domain")),
             recommended_agent_version=_version(
                 (data.get("agent_update") or {}).get("recommended_version")
                 if isinstance(data.get("agent_update"), dict)
@@ -240,6 +245,164 @@ class Member:
             label=str(data.get("label") or ""),
             created_at=_parse_time(created) if created else None,
         )
+
+
+DOMAIN_STATES = ("pending_dns", "verifying", "issuing", "active", "error")
+
+
+@dataclass(slots=True)
+class DnsRecord:
+    """A DNS record the owner creates at their DNS provider."""
+
+    type: str
+    name: str
+    value: str
+
+
+@dataclass(slots=True)
+class CustomDomain:
+    """The home's own domain (HARC-8) and how far its setup got."""
+
+    domain: str
+    state: str
+    records: list[DnsRecord]
+    url: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    checked_at: datetime | None = None
+    certificate_not_after: datetime | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CustomDomain:
+        """Parse the service's Domain."""
+        error = data.get("error") if isinstance(data.get("error"), dict) else {}
+        certificate = (
+            data.get("certificate") if isinstance(data.get("certificate"), dict) else {}
+        )
+        checked = data.get("checked_at")
+        not_after = certificate.get("not_after")
+        state = str(data.get("state") or "error")
+        return cls(
+            domain=str(data["domain"]),
+            state=state if state in DOMAIN_STATES else "error",
+            records=[
+                DnsRecord(str(r["type"]), str(r["name"]), str(r["value"]))
+                for r in data.get("records") or []
+            ],
+            url=data.get("url") or None,
+            error_code=error.get("code") or None,
+            error_message=error.get("message") or None,
+            checked_at=_parse_time(checked) if checked else None,
+            certificate_not_after=_parse_time(not_after) if not_after else None,
+        )
+
+    @property
+    def active_url(self) -> str | None:
+        """The domain's address while it's served, else None."""
+        if self.state != "active":
+            return None
+        return (self.url or f"https://{self.domain}").rstrip("/")
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return what diagnostics show."""
+        return {
+            "domain": self.domain,
+            "state": self.state,
+            "error_code": self.error_code,
+            "error_message": self.error_message,
+            "records": [
+                {"type": r.type, "name": r.name, "value": r.value} for r in self.records
+            ],
+            "checked_at": self.checked_at.isoformat() if self.checked_at else None,
+            "certificate_not_after": self.certificate_not_after.isoformat()
+            if self.certificate_not_after
+            else None,
+        }
+
+
+def _custom_domain(value: Any) -> CustomDomain | None:
+    if not isinstance(value, dict) or not value.get("domain"):
+        return None
+    try:
+        return CustomDomain.from_dict(value)
+    except KeyError, TypeError, ValueError:
+        _LOGGER.debug("Ignoring a malformed domain: %s", value)
+        return None
+
+
+@dataclass(slots=True)
+class StoredBackup:
+    """A backup in Ezlo cloud (HARC-6); metadata is Home Assistant's AgentBackup."""
+
+    id: str
+    backup_id: str
+    home_id: str
+    state: str
+    size: int
+    metadata: dict[str, Any]
+    home_deleted: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> StoredBackup:
+        """Parse the service's Backup."""
+        metadata = data.get("metadata")
+        return cls(
+            id=str(data["id"]),
+            backup_id=str(data["backup_id"]),
+            home_id=str(data.get("home_id") or ""),
+            state=str(data.get("state") or ""),
+            size=int(data.get("size") or 0),
+            metadata=dict(metadata) if isinstance(metadata, dict) else {},
+            home_deleted=bool(data.get("home_deleted", False)),
+        )
+
+
+@dataclass(slots=True)
+class BackupUsage:
+    """How much of the home's backup allowance is used."""
+
+    count: int
+    bytes: int
+    max_backups: int | None
+    max_bytes: int | None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> BackupUsage:
+        """Parse usage and limits from a backup list."""
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        limits = data.get("limits") if isinstance(data.get("limits"), dict) else {}
+        return cls(
+            count=int(usage.get("count") or 0),
+            bytes=int(usage.get("bytes") or 0),
+            max_backups=limits.get("max_backups"),
+            max_bytes=limits.get("max_bytes"),
+        )
+
+
+@dataclass(slots=True)
+class BackupUpload:
+    """Where to PUT a new backup's parts, and how big each one is."""
+
+    backup: StoredBackup
+    part_size: int
+    urls: dict[int, str]
+    expires_at: datetime | None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> BackupUpload:
+        """Parse the answer to POST /homes/{id}/backups."""
+        upload = data["upload"]
+        expires = upload.get("expires_at")
+        return cls(
+            backup=StoredBackup.from_dict(data["backup"]),
+            part_size=int(upload["part_size"]),
+            urls=_part_urls(upload),
+            expires_at=_parse_time(expires) if expires else None,
+        )
+
+
+def _part_urls(data: dict[str, Any]) -> dict[int, str]:
+    return {int(p["number"]): str(p["url"]) for p in data.get("parts") or []}
 
 
 def _parse_time(value: str) -> datetime:
@@ -344,7 +507,9 @@ class QuicHarcApi:
             raise ClockSkewError(status, code)
         if status >= 500:
             raise QuicHarcConnectionError(f"{status} {code}")
-        raise QuicHarcApiError(status, code)
+        error = QuicHarcApiError(status, code)
+        error.body = body
+        raise error
 
     def _record_skew(self, date_header: str | None) -> None:
         if not date_header:
@@ -552,6 +717,147 @@ class QuicHarcApi:
                 "DELETE",
                 f"/homes/{home_id}/invites/{invite_id}",
                 route="/homes/{id}/invites/{invite_id}",
+            )
+        except QuicHarcApiError as err:
+            if err.status != 404:
+                raise
+
+    async def async_domain(self, home_id: str) -> CustomDomain | None:
+        """Return the home's own domain, or None when it has none."""
+        try:
+            data = await self._request(
+                "GET", f"/homes/{home_id}/domain", route="/homes/{id}/domain"
+            )
+        except QuicHarcApiError as err:
+            if err.status == 404:
+                return None
+            raise
+        return CustomDomain.from_dict(data)
+
+    async def async_set_domain(self, home_id: str, domain: str) -> CustomDomain:
+        """Give the home its own domain; the answer says which records to create."""
+        return CustomDomain.from_dict(
+            await self._request(
+                "PUT",
+                f"/homes/{home_id}/domain",
+                {"domain": domain},
+                route="/homes/{id}/domain",
+            )
+        )
+
+    async def async_check_domain(self, home_id: str) -> CustomDomain:
+        """Ask the service to check the domain's DNS now."""
+        return CustomDomain.from_dict(
+            await self._request(
+                "POST",
+                f"/homes/{home_id}/domain/check",
+                {},
+                route="/homes/{id}/domain/check",
+            )
+        )
+
+    async def async_delete_domain(self, home_id: str) -> None:
+        """Stop using the home's own domain; already gone counts as done."""
+        try:
+            await self._request(
+                "DELETE", f"/homes/{home_id}/domain", route="/homes/{id}/domain"
+            )
+        except QuicHarcApiError as err:
+            if err.status != 404:
+                raise
+
+    async def async_owner_backups(self) -> list[StoredBackup]:
+        """Every backup the owner has, across their homes, replaced ones included."""
+        data = await self._request("GET", "/backups", route="/backups")
+        return [StoredBackup.from_dict(b) for b in data.get("backups") or []]
+
+    async def async_home_backups(
+        self, home_id: str
+    ) -> tuple[list[StoredBackup], BackupUsage]:
+        """This home's backups and its usage against the limits."""
+        data = await self._request(
+            "GET", f"/homes/{home_id}/backups", route="/homes/{id}/backups"
+        )
+        return (
+            [StoredBackup.from_dict(b) for b in data.get("backups") or []],
+            BackupUsage.from_dict(data),
+        )
+
+    async def async_start_backup(
+        self, home_id: str, backup: dict[str, Any]
+    ) -> BackupUpload:
+        """Announce a backup; the answer has pre-signed URLs for its parts."""
+        return BackupUpload.from_dict(
+            await self._request(
+                "POST",
+                f"/homes/{home_id}/backups",
+                {
+                    "backup_id": backup["backup_id"],
+                    "name": backup.get("name") or backup["backup_id"],
+                    "date": backup.get("date"),
+                    "size": backup["size"],
+                    "metadata": backup,
+                },
+                route="/homes/{id}/backups",
+            )
+        )
+
+    async def async_backup_part_urls(
+        self, home_id: str, stored_id: str, numbers: list[int]
+    ) -> tuple[dict[int, str], datetime | None]:
+        """Fresh URLs for parts whose URLs expired, and when the new ones do."""
+        data = await self._request(
+            "POST",
+            f"/homes/{home_id}/backups/{stored_id}/parts",
+            {"numbers": numbers},
+            route="/homes/{id}/backups/{backup}/parts",
+        )
+        expires = data.get("expires_at")
+        return _part_urls(data), _parse_time(expires) if expires else None
+
+    async def async_complete_backup(
+        self, home_id: str, stored_id: str, etags: dict[int, str]
+    ) -> StoredBackup:
+        """Tell the service every part is stored; it checks the size."""
+        return StoredBackup.from_dict(
+            await self._request(
+                "POST",
+                f"/homes/{home_id}/backups/{stored_id}/complete",
+                {
+                    "parts": [
+                        {"number": number, "etag": etag}
+                        for number, etag in sorted(etags.items())
+                    ]
+                },
+                route="/homes/{id}/backups/{backup}/complete",
+            )
+        )
+
+    async def async_abort_backup(self, home_id: str, stored_id: str) -> None:
+        """Give up on an upload; the stored parts are deleted."""
+        try:
+            await self._request(
+                "POST",
+                f"/homes/{home_id}/backups/{stored_id}/abort",
+                {},
+                route="/homes/{id}/backups/{backup}/abort",
+            )
+        except QuicHarcApiError as err:
+            if err.status != 404:
+                raise
+
+    async def async_backup_download_url(self, stored_id: str) -> str:
+        """A pre-signed URL to download a backup."""
+        data = await self._request(
+            "GET", f"/backups/{stored_id}/download", route="/backups/{id}/download"
+        )
+        return str(data["url"])
+
+    async def async_delete_backup(self, stored_id: str) -> None:
+        """Delete a backup; already gone counts as done."""
+        try:
+            await self._request(
+                "DELETE", f"/backups/{stored_id}", route="/backups/{id}"
             )
         except QuicHarcApiError as err:
             if err.status != 404:

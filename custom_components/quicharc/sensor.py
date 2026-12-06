@@ -195,4 +195,8 @@ class WebAccessUrlSensor(QuicHarcEntity, SensorEntity):
             "webhook_url": f"{url}/api/webhook/" if url else None,
             "webhooks_skip_sign_in": bool(url) and self.runtime.gate_required,
             "external_url": external_url_status(self.hass, url),
+            "custom_domain": domain.domain
+            if (domain := self.runtime.custom_domain)
+            else None,
+            "custom_domain_state": domain.state if domain else None,
         }
