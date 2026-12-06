@@ -285,9 +285,16 @@ async def setup_entry(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         runtime = entry.runtime_data
+        # The setup's grant refresh runs in the agent supervisor's background
+        # task, which async_block_till_done doesn't wait for, and home_config
+        # is set halfway through it. Wait until it armed the next refresh,
+        # its last step, or its tail runs inside the test (a timer the test
+        # didn't expect; seen once on oldest, 2026-12-06).
         await _wait_for(
             lambda: (
-                runtime.home_config is not None and runtime.state.edge == "connected"
+                runtime.home_config is not None
+                and runtime.state.edge == "connected"
+                and runtime._unsub_refresh is not None
             )
         )
         await hass.async_block_till_done()
