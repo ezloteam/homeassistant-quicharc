@@ -146,7 +146,23 @@
         "name": "Edge round-trip time"
       },
       "web_access_url": {
-        "name": "Web access URL"
+        "name": "Web access URL",
+        "state_attributes": {
+          "webhook_url": {
+            "name": "Webhook URL"
+          },
+          "webhooks_skip_sign_in": {
+            "name": "Webhooks skip Ezlo sign-in"
+          },
+          "external_url": {
+            "name": "Home Assistant external URL",
+            "state": {
+              "quicharc": "This web address",
+              "own": "Your own address",
+              "unset": "Not set"
+            }
+          }
+        }
       }
     },
     "switch": {

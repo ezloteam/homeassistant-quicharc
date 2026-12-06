@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 
 from . import QuicHarcConfigEntry
 from .const import SERVICE_NAME
+from .external_url import external_url_status
 
 # What the integration sends to Ezlo's OpenTelemetry ingest when "Share
 # diagnostics with Ezlo" is on (README: Privacy).
@@ -72,6 +73,14 @@ async def async_get_config_entry_diagnostics(
                 else None,
                 "grant_status": runtime.grant_status,
                 "last_refresh_error": runtime.last_refresh_error,
+                "web": {
+                    "url": runtime.web_url,
+                    "external_url": external_url_status(hass, runtime.web_url),
+                    "external_url_written": bool(runtime.data.get("external_url")),
+                    "webhooks": "through the edge without Ezlo sign-in"
+                    if runtime.web_url
+                    else "off",
+                },
                 "config": None
                 if config is None
                 else {

@@ -54,6 +54,7 @@ from .const import (
     YAML_ENVIRONMENTS,
     environment_from_config,
 )
+from .external_url import async_sync_external_url
 from .http_setup import async_after_start, async_ensure_http_config
 from .oauth import (
     async_register_implementation,
@@ -306,6 +307,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: QuicHarcConfigEntry) ->
             remove_token(hass, device.get("refresh_token_id"))
         for token_id in (stored.get("service_tokens") or {}).values():
             remove_token(hass, token_id)
+        await async_sync_external_url(hass, stored, None)
     await store.async_remove()
 
     home_id = entry.data.get("home_id")

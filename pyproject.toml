@@ -28,6 +28,7 @@ ignore = ["E501"]
 "tests/test_version_compat.py" = ["F811"]
 "tests/test_grant_status.py" = ["F811"]
 "tests/test_sharing.py" = ["F811"]
+"tests/test_external_url.py" = ["F811"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["custom_components.quicharc", "homeassistant"]

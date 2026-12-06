@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import QuicHarcConfigEntry
 from .entity import QuicHarcEntity
+from .external_url import external_url_status
 from .runtime import GRANT_STATUSES
 
 EDGE_STATES = ["disconnected", "connecting", "connected"]
@@ -181,3 +182,17 @@ class WebAccessUrlSensor(QuicHarcEntity, SensorEntity):
     def native_value(self) -> str | None:
         """Return https://<hostname>, or None while web access isn't usable."""
         return self.runtime.web_url
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Say where webhooks reach and whether Home Assistant links use this URL.
+
+        The Ezlo sign-in gate never stands in front of /api/webhook/*, so
+        webhooks keep working with the gate on.
+        """
+        url = self.runtime.web_url
+        return {
+            "webhook_url": f"{url}/api/webhook/" if url else None,
+            "webhooks_skip_sign_in": bool(url) and self.runtime.gate_required,
+            "external_url": external_url_status(self.hass, url),
+        }

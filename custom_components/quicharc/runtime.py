@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Final
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import instance_id, issue_registry as ir
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
@@ -64,6 +65,7 @@ from .const import (
     SERVICE_PEER_ALIASES,
     VERSION,
 )
+from .external_url import async_sync_external_url
 from .issues import active_issues, async_clear, async_raise
 from .lan import LanAdvertiser
 from .otel import AnySpan, SpanContext, Telemetry
@@ -535,6 +537,7 @@ class QuicHarcRuntime:
             async_clear(self.hass, ISSUE_UPDATE_REQUIRED)
             async_clear(self.hass, ISSUE_HOME_REMOVED)
             self._sync_agent_update(grant.recommended_agent_version)
+            await self._async_sync_external_url()
             next_refresh = max(
                 grant.refresh_after, dt_util.utcnow() + MIN_REFRESH_DELAY
             )
@@ -819,6 +822,19 @@ class QuicHarcRuntime:
             },
         )
 
+    async def _async_sync_external_url(self) -> None:
+        """Keep Home Assistant's external URL on the web address (see external_url)."""
+        try:
+            changed = await async_sync_external_url(self.hass, self.data, self.web_url)
+        except (HomeAssistantError, ValueError) as err:
+            _LOGGER.warning("Can't set Home Assistant's external URL: %s", err)
+            return
+        if changed:
+            # Written at once: removing the integration reads it back to take
+            # the address away again.
+            await self.store.async_save(self.data)
+            self.async_notify()
+
     async def async_set_web_access(self, enabled: bool) -> None:
         """Turn web access on or off in the service and the agent.
 
@@ -841,6 +857,7 @@ class QuicHarcRuntime:
                 self.entry, options={**self.entry.options, CONF_WEB_ACCESS: enabled}
             )
             await self.async_refresh_config()
+            await self._async_sync_external_url()
             if self.last_refresh_error:
                 span.set_error(f"grant refresh failed: {self.last_refresh_error}")
             _LOGGER.info("Web access turned %s", "on" if enabled else "off")
