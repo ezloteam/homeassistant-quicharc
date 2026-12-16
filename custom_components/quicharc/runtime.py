@@ -65,6 +65,7 @@ from .const import (
     ISSUE_IDENTITY_CONFLICT,
     ISSUE_SUBSCRIPTION_LAPSED,
     ISSUE_SUBSCRIPTION_REQUIRED,
+    ISSUE_TRIAL_ENDING,
     ISSUE_UNSUPPORTED_ARCH,
     ISSUE_UPDATE_REQUIRED,
     SERVICE_PEER_ALIASES,
@@ -117,6 +118,8 @@ _GRANT_PROBLEMS: Final = {
 
 # A refresh that runs longer is abandoned and retried: one that never
 # returned would leave no timer, and the grant would silently run out.
+# The "free year ends soon" repair appears this long before it ends.
+TRIAL_NOTICE: Final = timedelta(days=14)
 # How often to ask for the home's own domain: while its setup runs, and
 # once it's active or broken.
 DOMAIN_POLL_SETUP: Final = 120.0
@@ -300,6 +303,28 @@ class QuicHarcRuntime:
         self._schedule_domain_poll(domain)
         await self._async_sync_external_url()
         self.async_notify()
+
+    @callback
+    def _sync_trial_issue(self, grant: HomeGrant) -> None:
+        """Say when the free year ends, from TRIAL_NOTICE before; clear otherwise.
+
+        When it ends without a subscription the next grant is 403
+        not_entitled (lapsed), which raises the "subscription ended" repair.
+        """
+        ends = grant.trial_ends_at
+        if not grant.trial or ends is None or ends - dt_util.utcnow() > TRIAL_NOTICE:
+            async_clear(self.hass, ISSUE_TRIAL_ENDING)
+            return
+        async_raise(
+            self.hass,
+            ISSUE_TRIAL_ENDING,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_TRIAL_ENDING,
+            translation_placeholders={
+                "date": dt_util.as_local(ends).strftime("%Y-%m-%d")
+            },
+        )
 
     @callback
     def _schedule_domain_poll(self, domain: CustomDomain | None) -> None:
@@ -656,6 +681,7 @@ class QuicHarcRuntime:
             self._sync_agent_update(grant.recommended_agent_version)
             self._sync_domain_issue(grant.domain)
             self._schedule_domain_poll(grant.domain)
+            self._sync_trial_issue(grant)
             await self._async_sync_external_url()
             next_refresh = max(
                 grant.refresh_after, dt_util.utcnow() + MIN_REFRESH_DELAY

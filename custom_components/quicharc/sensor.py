@@ -12,6 +12,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import QuicHarcConfigEntry
 from .entity import QuicHarcEntity
@@ -65,9 +66,13 @@ class RemoteAccessSensor(QuicHarcEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the last refresh and its error."""
         last = self.runtime.last_refresh
+        config = self.runtime.home_config
+        ends = config.trial_ends_at if config is not None and config.trial else None
         return {
             "last_refresh": last.isoformat() if last else None,
             "last_error": self.runtime.last_refresh_error,
+            # "Free until <date>" while the account is in its free year.
+            "free_until": dt_util.as_local(ends).date().isoformat() if ends else None,
         }
 
 

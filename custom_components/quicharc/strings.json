@@ -160,6 +160,17 @@
           "home_removed": "Home removed",
           "clock_skew": "Clock is wrong",
           "error": "Can't reach the service"
+        },
+        "state_attributes": {
+          "last_refresh": {
+            "name": "Last refresh"
+          },
+          "last_error": {
+            "name": "Last error"
+          },
+          "free_until": {
+            "name": "Free until"
+          }
         }
       },
       "edge_connection": {
@@ -355,6 +366,10 @@
     "backup_not_encrypted": {
       "title": "Ezlo cloud only stores encrypted backups",
       "description": "The backup \"{name}\" wasn't sent to Ezlo cloud because it isn't encrypted. Ezlo cloud never stores a backup it could read.\n\nTo fix it, go to Settings > System > Backups > Backup settings, and under Locations turn on encryption for Ezlo cloud. Keep your encryption key somewhere safe: without it, nobody, including Ezlo, can restore the backup. This repair goes away after the next encrypted backup reaches Ezlo cloud."
+    },
+    "trial_ending": {
+      "title": "Free Ezlo remote access ends on {date}",
+      "description": "Your Ezlo account's free year of Home Assistant remote access ends on {date}. To keep remote access, subscribe in the Ezlo app before then. If it ends without a subscription, remote access stops and QuicHarc shows Subscription ended; subscribing later brings it back within a few minutes. This repair goes away once you've subscribed."
     }
   },
   "exceptions": {

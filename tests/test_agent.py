@@ -43,6 +43,12 @@ async def _auth() -> str:
     return "user-token"
 
 
+# Waiting for the fake agent (a Python subprocess) to start and connect.
+# It takes well under a second, but a starved CI runner once took more than
+# 10 s (pipeline 259616), so readiness waits allow this long.
+AGENT_READY_TIMEOUT = 30
+
+
 def _fake_agent_wrapper(tmp_path: Path) -> Path:
     """Return an executable that runs the fake agent with this interpreter."""
     wrapper = tmp_path / "quicharc-agent"
@@ -256,7 +262,7 @@ async def test_supervisor_restarts_crashed_agent(
             on_disconnected=lambda: None,
         )
         supervisor.start()
-        await asyncio.wait_for(connected.wait(), 10)
+        await asyncio.wait_for(connected.wait(), AGENT_READY_TIMEOUT)
         first_pid = supervisor.pid
         assert supervisor.connected
         assert (tmp_path / "data").stat().st_mode & 0o777 == 0o700
@@ -264,7 +270,7 @@ async def test_supervisor_restarts_crashed_agent(
         connected.clear()
         with pytest.raises(AgentConnectionError):
             await supervisor.async_request("test.crash")
-        await asyncio.wait_for(connected.wait(), 10)
+        await asyncio.wait_for(connected.wait(), AGENT_READY_TIMEOUT)
         assert connections == 2
         assert supervisor.pid != first_pid
         assert telemetry.metrics.counter_value(AGENT_RESTARTS, reason="exited") == 1
@@ -329,7 +335,7 @@ async def test_socket_outside_the_data_dir(
             on_disconnected=lambda: None,
         )
         supervisor.start()
-        await asyncio.wait_for(connected.wait(), 10)
+        await asyncio.wait_for(connected.wait(), AGENT_READY_TIMEOUT)
         socket_path = supervisor.socket_path
         socket_dir = socket_path.parent
         assert socket_path.is_socket()
@@ -342,7 +348,7 @@ async def test_socket_outside_the_data_dir(
         connected.clear()
         with pytest.raises(AgentConnectionError):
             await supervisor.async_request("test.crash")
-        await asyncio.wait_for(connected.wait(), 10)
+        await asyncio.wait_for(connected.wait(), AGENT_READY_TIMEOUT)
         assert supervisor.socket_path != socket_path
         assert supervisor.socket_path.is_socket()
         assert not socket_dir.exists()

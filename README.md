@@ -45,6 +45,7 @@ QuicHarc then downloads its agent, checks its signature, registers this Home Ass
 ## Repairs
 
 QuicHarc raises a repair, under **Settings → System → Repairs**, when it needs you:
+- **Free Ezlo remote access ends on <date>**, two weeks before an account's free first year ends; the Remote access sensor shows **Free until** that date for the whole year. Subscribe in the Ezlo app to keep remote access; the repair goes away once you have.
 - **Ezlo remote access needs a subscription**, or **subscription ended**, with a link to subscribe or renew. QuicHarc reconnects by itself a few minutes after the account has access.
 - **Restart Home Assistant for QuicHarc**, when the HTTP settings changed. Submit to restart.
 - **Set QuicHarc's proxy settings in Home Assistant**, when your configuration can't be changed automatically. It shows what to add.

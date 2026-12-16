@@ -42,7 +42,7 @@ from .harness import (
     async_capture_events,
     async_mock_service,
 )
-from .test_agent import _fake_agent_wrapper
+from .test_agent import AGENT_READY_TIMEOUT, _fake_agent_wrapper
 
 API = ENVIRONMENTS["stg"].api_base
 OWNER = "7f9c1c3e-0000-4000-8000-000000000001"
@@ -139,11 +139,12 @@ def _requests(data_dir: Path) -> list[dict]:
     return [json.loads(line) for line in log.read_text().splitlines()]
 
 
-async def _wait_for(predicate, timeout: float = 10) -> None:
+async def _wait_for(predicate, timeout: float = 10, describe=None) -> None:
     deadline = time.monotonic() + timeout
     while not predicate():
         if time.monotonic() > deadline:
-            raise AssertionError("condition not met in time")
+            detail = f": {describe()}" if describe is not None else ""
+            raise AssertionError(f"condition not met in {timeout:g} s{detail}")
         await asyncio.sleep(0.05)
 
 
@@ -295,7 +296,16 @@ async def setup_entry(
                 runtime.home_config is not None
                 and runtime.state.edge == "connected"
                 and runtime._unsub_refresh is not None
-            )
+            ),
+            AGENT_READY_TIMEOUT,
+            lambda: (
+                f"agent connected={runtime.supervisor.connected} "
+                f"agent error={runtime.supervisor.last_error!r} "
+                f"home_id={runtime.home_id} grant={runtime.home_config is not None} "
+                f"edge={runtime.state.edge} timer={runtime._unsub_refresh is not None} "
+                f"grant_status={runtime.grant_status} "
+                f"refresh error={runtime.last_refresh_error!r}"
+            ),
         )
         await hass.async_block_till_done()
         yield entry

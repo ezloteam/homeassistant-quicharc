@@ -172,6 +172,9 @@ class HomeGrant:
     recommended_agent_version: str | None = None
     # The home's own domain, when it has one.
     domain: CustomDomain | None = None
+    # The account's free first year of remote access, and when it ends.
+    trial: bool = False
+    trial_ends_at: datetime | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> HomeGrant:
@@ -191,6 +194,10 @@ class HomeGrant:
             revocations=list(data.get("revocations") or []),
             gate_required=bool(home.get("gate_required", False)),
             domain=_custom_domain(home.get("domain")),
+            trial=bool(home.get("trial", False)),
+            trial_ends_at=_parse_time(home["trial_ends_at"])
+            if home.get("trial") and home.get("trial_ends_at")
+            else None,
             recommended_agent_version=_version(
                 (data.get("agent_update") or {}).get("recommended_version")
                 if isinstance(data.get("agent_update"), dict)
