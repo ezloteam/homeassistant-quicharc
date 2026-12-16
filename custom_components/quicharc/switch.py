@@ -139,16 +139,27 @@ class DeviceSyncSwitch(QuicHarcEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool:
-        """Return whether the home is enrolled and the owner turned it on here."""
-        return bool(self.runtime.device_sync) and self.runtime.device_sync_allowed
+        """Return whether the home is enrolled with Ezlo device sync.
+
+        Also while it isn't allowed in this Home Assistant (a repair asks):
+        Ezlo still has the devices, it just gets no token.
+        """
+        return bool(self.runtime.device_sync)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enroll the home."""
         await self._async_set(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Withdraw the enrollment and delete the service's token."""
-        await self._async_set(False)
+        """Ask for confirmation; the repair withdraws the enrollment.
+
+        Turning sync off removes the devices from Ezlo and breaks Ezlo scenes
+        that use them, for good, so a switch flip alone never does it.
+        """
+        self.runtime.async_request_device_sync_off()
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="device_sync_off_confirm"
+        )
 
     async def _async_set(self, enabled: bool) -> None:
         try:

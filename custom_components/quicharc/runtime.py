@@ -60,6 +60,8 @@ from .const import (
     ISSUE_AGENT_UPDATE_RECOMMENDED,
     ISSUE_AGENT_VERIFY_FAILED,
     ISSUE_CLOCK_SKEW,
+    ISSUE_DEVICE_SYNC_OFF,
+    ISSUE_DEVICE_SYNC_UNCONFIRMED,
     ISSUE_DOMAIN_BROKEN,
     ISSUE_HOME_REMOVED,
     ISSUE_IDENTITY_CONFLICT,
@@ -769,19 +771,31 @@ class QuicHarcRuntime:
             for e in enrollments
         )
         if self.device_sync and not self.device_sync_allowed:
-            # Enrolled without the owner turning it on here: withdraw it, so
-            # the service can't get a token for this home.
-            _LOGGER.warning(
-                "Ezlo device sync is enrolled but wasn't turned on in Home "
-                "Assistant; withdrawing the enrollment"
+            # Enrolled, but not allowed here: most likely a restored backup
+            # from before sync was turned on, or lost storage. Withdrawing
+            # would remove the owner's devices from Ezlo and break their
+            # scenes for good, so a restart or reload never does; tokens are
+            # refused until the owner decides in the repair.
+            if (
+                ir.async_get(self.hass).async_get_issue(
+                    DOMAIN, ISSUE_DEVICE_SYNC_UNCONFIRMED
+                )
+                is None
+            ):
+                _LOGGER.warning(
+                    "Ezlo device sync is on in Ezlo but not allowed in this Home "
+                    "Assistant; Ezlo gets no access until you decide under "
+                    "Settings > Repairs"
+                )
+            async_raise(
+                self.hass,
+                ISSUE_DEVICE_SYNC_UNCONFIRMED,
+                is_fixable=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_DEVICE_SYNC_UNCONFIRMED,
             )
-            try:
-                await self.api.async_withdraw_enrollment(self.home_id, DEVICE_SYNC_PEER)
-            except (QuicHarcApiError, QuicHarcConnectionError) as err:
-                _LOGGER.debug("Can't withdraw the enrollment: %s", err)
-            else:
-                self.device_sync = False
             return
+        async_clear(self.hass, ISSUE_DEVICE_SYNC_UNCONFIRMED)
         if not self.device_sync and self.device_sync_allowed:
             # Withdrawn elsewhere: the service's token goes, and turning device
             # sync on again happens here, in Home Assistant.
@@ -821,6 +835,18 @@ class QuicHarcRuntime:
             for e in enrollments
         )
 
+    @callback
+    def async_request_device_sync_off(self) -> None:
+        """Ask the owner to confirm: turning sync off removes devices from Ezlo."""
+        async_raise(
+            self.hass,
+            ISSUE_DEVICE_SYNC_OFF,
+            is_fixable=True,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_DEVICE_SYNC_OFF,
+        )
+
     async def async_set_device_sync(self, enabled: bool) -> None:
         """Enroll the home with, or withdraw it from, cloud/integrations/homeassistant.
 
@@ -851,6 +877,8 @@ class QuicHarcRuntime:
                 self.pairing.async_remove_service_token(DEVICE_SYNC_PEER)
                 await self.api.async_withdraw_enrollment(self.home_id, DEVICE_SYNC_PEER)
             self.device_sync = enabled
+            async_clear(self.hass, ISSUE_DEVICE_SYNC_OFF)
+            async_clear(self.hass, ISSUE_DEVICE_SYNC_UNCONFIRMED)
             self.async_notify()
 
     async def async_push_config(self) -> None:

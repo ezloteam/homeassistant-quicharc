@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Final
 
 DOMAIN: Final = "quicharc"
-VERSION: Final = "0.2.37"
+VERSION: Final = "0.2.38"
 
 EVENT_NOTIFICATION: Final = "quicharc_notification"
 
@@ -76,6 +76,12 @@ ISSUE_DOMAIN_BROKEN: Final = "domain_broken"
 ISSUE_BACKUP_NOT_ENCRYPTED: Final = "backup_not_encrypted"
 # The account's free year of remote access ends soon.
 ISSUE_TRIAL_ENDING: Final = "trial_ending"
+# Turning Ezlo device sync off removes the devices from Ezlo: confirmed here.
+ISSUE_DEVICE_SYNC_OFF: Final = "device_sync_off"
+# Enrolled with Ezlo device sync, but not allowed in this Home Assistant
+# (an older backup restored, or lost storage): the owner decides, never a
+# restart.
+ISSUE_DEVICE_SYNC_UNCONFIRMED: Final = "device_sync_unconfirmed"
 ISSUE_RESTART_REQUIRED: Final = "restart_required"
 ISSUE_HTTP_CONFIG_MANUAL: Final = "http_config_manual"
 # The account had remote access and lost it; subscription_required when it

@@ -261,6 +261,12 @@
         "later": "Change them; I'll restart later",
         "skip": "Don't change them"
       }
+    },
+    "device_sync_action": {
+      "options": {
+        "allow": "Allow",
+        "turn_off": "Turn off and remove the devices from Ezlo"
+      }
     }
   },
   "issues": {
@@ -370,6 +376,39 @@
     "trial_ending": {
       "title": "Free Ezlo remote access ends on {date}",
       "description": "Your Ezlo account's free year of Home Assistant remote access ends on {date}. To keep remote access, subscribe in the Ezlo app before then. If it ends without a subscription, remote access stops and QuicHarc shows Subscription ended; subscribing later brings it back within a few minutes. This repair goes away once you've subscribed."
+    },
+    "device_sync_off": {
+      "title": "Confirm turning off Ezlo device sync",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Turn off Ezlo device sync?",
+            "description": "Your Home Assistant devices will be removed from Ezlo. Ezlo scenes and automations that use them will stop working and won't come back if you turn sync on again.\n\nSubmit to turn it off. To keep syncing, close this and ignore the repair."
+          }
+        },
+        "abort": {
+          "not_loaded": "QuicHarc isn't running.",
+          "cannot_connect": "Couldn't reach the QuicHarc service, so Ezlo device sync is still on. Try again in a moment."
+        }
+      }
+    },
+    "device_sync_unconfirmed": {
+      "title": "Allow Ezlo device sync on this Home Assistant?",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Ezlo device sync",
+            "description": "Ezlo device sync is on for this home in Ezlo, but this Home Assistant hasn't allowed it, for example after restoring a backup from before you turned it on. Until you choose, Ezlo can't reach your devices.\n\nAllow: Ezlo gets access again and your devices, scenes and automations in Ezlo keep working. Turn off: Your Home Assistant devices will be removed from Ezlo. Ezlo scenes and automations that use them will stop working and won't come back if you turn sync on again.",
+            "data": {
+              "action": "Ezlo device sync"
+            }
+          }
+        },
+        "abort": {
+          "not_loaded": "QuicHarc isn't running.",
+          "cannot_connect": "Couldn't reach the QuicHarc service. Try again in a moment."
+        }
+      }
     }
   },
   "exceptions": {
@@ -405,6 +444,9 @@
     },
     "pairing_not_arrived": {
       "message": "No pairing request from device {device_id} arrived within {wait} seconds."
+    },
+    "device_sync_off_confirm": {
+      "message": "Turning off Ezlo device sync removes your Home Assistant devices from Ezlo, and Ezlo scenes and automations that use them stop working for good. Confirm it under Settings > Repairs."
     }
   },
   "services": {

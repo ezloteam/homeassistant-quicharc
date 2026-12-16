@@ -28,8 +28,10 @@ from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 from .harness import AiohttpClientMocker, MockConfigEntry
+from .test_agent import AGENT_READY_TIMEOUT
 from .test_init import (  # noqa: F401  (fixtures)
     API,
     DEVICE_SYNC_ENROLLMENT,
@@ -159,20 +161,76 @@ async def test_ten_year_service_token_is_replaced(
     assert SERVICE not in runtime.data["service_tokens"]
 
 
-async def test_enrollment_without_local_choice_is_withdrawn(
-    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+async def test_enrollment_without_local_choice_is_never_withdrawn_by_itself(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker, hass_client
 ) -> None:
-    """An enrollment the owner didn't make here is withdrawn at the next refresh."""
+    """Enrolled but not allowed here (an older backup restored): the owner decides.
+
+    Withdrawing removes the devices from Ezlo and breaks Ezlo scenes for
+    good, so a restart, reload or refresh never does it. Ezlo gets no token
+    meanwhile; the repair offers Allow or Turn off.
+    """
+    runtime = setup_entry.runtime_data
+    mock_service.enrollments.append(DEVICE_SYNC_ENROLLMENT)
+
+    await runtime.async_refresh_config()
+    # A restart: the setup's own refresh reads the enrollment again.
+    await hass.config_entries.async_reload(setup_entry.entry_id)
+    runtime = setup_entry.runtime_data
+    await _wait_for(
+        lambda: runtime.device_sync is not None and runtime._unsub_refresh is not None,
+        AGENT_READY_TIMEOUT,
+    )
+
+    assert not [c for c in mock_service.mock_calls if c[0] == "DELETE"], (
+        runtime.last_refresh_error
+    )
+    assert runtime.device_sync is True, runtime.last_refresh_error
+    assert await runtime.async_service_token_allowed(SERVICE) is False
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "device_sync_unconfirmed")
+
+    # The owner allows it: no withdrawal, tokens allowed again.
+    mock_service.post(f"{API}/homes/{HOME_ID}/enrollments", status=201, json={})
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+    resp = await client.post(
+        "/api/repairs/issues/fix",
+        json={"handler": DOMAIN, "issue_id": "device_sync_unconfirmed"},
+    )
+    flow = await resp.json()
+    resp = await client.post(
+        f"/api/repairs/issues/fix/{flow['flow_id']}", json={"action": "allow"}
+    )
+    assert (await resp.json())["type"] == "create_entry"
+    assert runtime.device_sync_allowed
+    assert not [c for c in mock_service.mock_calls if c[0] == "DELETE"]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "device_sync_unconfirmed") is None
+
+
+async def test_unconfirmed_enrollment_turned_off_in_the_repair(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker, hass_client
+) -> None:
+    """The other choice: turn it off, which withdraws."""
+    runtime = setup_entry.runtime_data
     mock_service.enrollments.append(DEVICE_SYNC_ENROLLMENT)
     mock_service.delete(f"{API}/homes/{HOME_ID}/enrollments/{SERVICE}", status=204)
+    await runtime.async_refresh_config()
 
-    await setup_entry.runtime_data.async_refresh_config()
-
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+    resp = await client.post(
+        "/api/repairs/issues/fix",
+        json={"handler": DOMAIN, "issue_id": "device_sync_unconfirmed"},
+    )
+    flow = await resp.json()
+    resp = await client.post(
+        f"/api/repairs/issues/fix/{flow['flow_id']}", json={"action": "turn_off"}
+    )
+    assert (await resp.json())["type"] == "create_entry"
     assert any(
         c[0] == "DELETE" and str(c[1]).endswith(f"/enrollments/{SERVICE}")
         for c in mock_service.mock_calls
     )
-    assert setup_entry.runtime_data.device_sync is False
     assert hass.states.get("switch.quicharc_ezlo_device_sync").state == "off"
 
 

@@ -1,4 +1,4 @@
-"""Repair flows: pairing requests, the restart after the HTTP edit, identity conflicts."""
+"""Repair flows: pairing requests, the HTTP restart, identity conflicts, device sync."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ from .agent_client import AgentError
 from .const import (
     CONF_HA_USER_ID,
     DOMAIN,
+    ISSUE_DEVICE_SYNC_OFF,
+    ISSUE_DEVICE_SYNC_UNCONFIRMED,
     ISSUE_IDENTITY_CONFLICT,
     ISSUE_PAIRING_PREFIX,
     ISSUE_RESTART_REQUIRED,
@@ -32,6 +34,8 @@ APPROVE = "approve"
 DENY = "deny"
 RECLAIM = "reclaim"
 LEAVE = "leave"
+ALLOW = "allow"
+TURN_OFF = "turn_off"
 
 
 class PairingRepairFlow(RepairsFlow):
@@ -156,6 +160,65 @@ class IdentityConflictRepairFlow(RepairsFlow):
         )
 
 
+def _loaded_runtime(hass: HomeAssistant) -> Any:
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    return entries[0].runtime_data if entries else None
+
+
+async def _async_set_sync(flow: RepairsFlow, enabled: bool) -> FlowResult:
+    """Turn Ezlo device sync on or off from a repair flow."""
+    runtime = _loaded_runtime(flow.hass)
+    if runtime is None or runtime.home_id is None:
+        return flow.async_abort(reason="not_loaded")
+    try:
+        await runtime.async_set_device_sync(enabled)
+    except Exception:
+        return flow.async_abort(reason="cannot_connect")
+    return flow.async_create_entry(data={})
+
+
+class DeviceSyncOffRepairFlow(RepairsFlow):
+    """Confirm turning Ezlo device sync off, which removes devices from Ezlo."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Show what turning it off does."""
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Withdraw the enrollment on confirmation."""
+        if user_input is not None:
+            return await _async_set_sync(self, False)
+        return self.async_show_form(step_id="confirm")
+
+
+class DeviceSyncUnconfirmedRepairFlow(RepairsFlow):
+    """Enrolled but not allowed here: allow it, or turn it off."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Ask which."""
+        if user_input and ACTION in user_input:
+            return await _async_set_sync(self, user_input[ACTION] == ALLOW)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(ACTION, default=ALLOW): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[ALLOW, TURN_OFF],
+                            translation_key="device_sync_action",
+                        )
+                    ),
+                }
+            ),
+        )
+
+
 async def async_create_fix_flow(
     hass: HomeAssistant,
     issue_id: str,
@@ -168,4 +231,8 @@ async def async_create_fix_flow(
         return RestartRepairFlow()
     if issue_id == ISSUE_IDENTITY_CONFLICT:
         return IdentityConflictRepairFlow()
+    if issue_id == ISSUE_DEVICE_SYNC_OFF:
+        return DeviceSyncOffRepairFlow()
+    if issue_id == ISSUE_DEVICE_SYNC_UNCONFIRMED:
+        return DeviceSyncUnconfirmedRepairFlow()
     return ConfirmRepairFlow()

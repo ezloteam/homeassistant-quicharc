@@ -31,6 +31,7 @@ from custom_components.quicharc.const import (
 from homeassistant.components.web_rtc import async_get_ice_servers
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -982,9 +983,9 @@ async def test_proof_clock_skew_raises_issue(
 
 
 async def test_device_sync_switch(
-    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker, hass_client
 ) -> None:
-    """The switch enrolls the home with integrations-homeassistant and withdraws it."""
+    """On enrolls the home; off is confirmed in a repair, then withdraws it."""
     assert hass.states.get("switch.quicharc_ezlo_device_sync").state == "off"
     mock_service.post(
         f"{API}/homes/{HOME_ID}/enrollments",
@@ -1030,14 +1031,39 @@ async def test_device_sync_switch(
         "integrations-homeassistant"
     ]
 
-    await hass.services.async_call(
-        "switch",
-        "turn_off",
-        {"entity_id": "switch.quicharc_ezlo_device_sync"},
-        blocking=True,
+    # Off removes the devices from Ezlo for good: the switch only asks.
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            "switch",
+            "turn_off",
+            {"entity_id": "switch.quicharc_ezlo_device_sync"},
+            blocking=True,
+        )
+    assert err.value.translation_key == "device_sync_off_confirm"
+    assert hass.states.get("switch.quicharc_ezlo_device_sync").state == "on"
+    assert hass.auth.async_get_refresh_token(token_id) is not None
+    assert not [c for c in mock_service.mock_calls if c[0] == "DELETE"]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "device_sync_off") is not None
+
+    # Confirmed in the repair: withdrawn, and the service's token is gone.
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+    resp = await client.post(
+        "/api/repairs/issues/fix",
+        json={"handler": DOMAIN, "issue_id": "device_sync_off"},
+    )
+    flow = await resp.json()
+    assert flow["step_id"] == "confirm"
+    resp = await client.post(f"/api/repairs/issues/fix/{flow['flow_id']}", json={})
+    assert (await resp.json())["type"] == "create_entry"
+    assert any(
+        c[0] == "DELETE"
+        and str(c[1]).endswith("/enrollments/integrations-homeassistant")
+        for c in mock_service.mock_calls
     )
     assert hass.states.get("switch.quicharc_ezlo_device_sync").state == "off"
     assert hass.auth.async_get_refresh_token(token_id) is None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "device_sync_off") is None
 
 
 async def test_lan_announcement(
