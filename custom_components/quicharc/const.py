@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Final
 
 DOMAIN: Final = "quicharc"
-VERSION: Final = "0.2.34"
+VERSION: Final = "0.2.35"
 
 EVENT_NOTIFICATION: Final = "quicharc_notification"
 

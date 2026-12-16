@@ -446,3 +446,90 @@ async def test_flow_without_setup_reads_the_yaml(hass: HomeAssistant) -> None:
         )
     assert result["type"] is FlowResultType.EXTERNAL_STEP
     assert str(URL(result["url"]).with_query(None)) == STG.authorize_url
+
+
+@pytest.mark.usefixtures("skip_entry_setup")
+async def test_an_app_signs_in_for_the_user_through_the_rest_api(
+    hass: HomeAssistant,
+    hass_client,
+    hass_client_no_auth,
+    aioclient_mock: AiohttpClientMocker,
+    current_request_with_host,
+    hass_admin_user,
+) -> None:
+    """Zero-typing setup: an app drives the whole flow, as Ezlo Protect will.
+
+    The contract, with nothing QuicHarc-specific beyond Home Assistant's
+    own REST flow API and OAuth callback:
+    1. POST /api/config/config_entries/flow {"handler": "quicharc"} answers
+       an external step whose url carries client_id, redirect_uri, state,
+       code_challenge (S256) and scope.
+    2. The app gets an authorization code for exactly those parameters from
+       cloud/login with the user's own Ezlo session.
+    3. GET /auth/external/callback?code=...&state=... (no Authorization).
+    4. POST /api/config/config_entries/flow/<flow_id> {} redeems the code
+       with the flow's own PKCE verifier, then the owner and http steps.
+    """
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {"environment": "staging"}}
+    )
+    assert await async_setup_component(hass, "config", {})
+    api = await hass_client()
+    resp = await api.post(
+        "/api/config/config_entries/flow",
+        json={"handler": DOMAIN, "show_advanced_options": False},
+    )
+    assert resp.status == 200
+    flow = await resp.json()
+    assert flow["type"] == "external"
+    query = URL(flow["url"]).query
+    assert {"client_id", "redirect_uri", "state", "code_challenge", "scope"} <= set(
+        query
+    )
+    assert query["code_challenge_method"] == "S256"
+
+    aioclient_mock.post(
+        STG.token_url,
+        json={
+            "access_token": ACCESS_TOKEN,
+            "id_token": ID_TOKEN,
+            "refresh_token": "ezlo_rt_refresh",
+            "token_type": "Bearer",
+            "expires_in": 600,
+        },
+    )
+    callback = await hass_client_no_auth()
+    resp = await callback.get(
+        f"/auth/external/callback?code=code-from-protect&state={query['state']}"
+    )
+    assert resp.status == 200
+
+    with patch(
+        "custom_components.quicharc.config_flow.QuicHarcFlowHandler._async_http_plan",
+        return_value=http_config.Plan(http_config.Status.ALREADY_TRUSTED),
+    ):
+        resp = await api.post(
+            f"/api/config/config_entries/flow/{flow['flow_id']}", json={}
+        )
+        step = await resp.json()
+        assert step["step_id"] == "owner"
+        resp = await api.post(
+            f"/api/config/config_entries/flow/{flow['flow_id']}",
+            json={CONF_HA_USER_ID: hass_admin_user.id},
+        )
+        step = await resp.json()
+    assert step["type"] == "create_entry"
+
+    token_call = next(
+        call for call in aioclient_mock.mock_calls if str(call[1]) == STG.token_url
+    )
+    assert token_call[2]["code"] == "code-from-protect"
+    assert token_call[2]["redirect_uri"] == query["redirect_uri"]
+    assert (
+        config_entry_oauth2_flow.LocalOAuth2ImplementationWithPkce.compute_code_challenge(
+            token_call[2]["code_verifier"]
+        )
+        == query["code_challenge"]
+    )
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    assert entry.unique_id == USER_UUID
