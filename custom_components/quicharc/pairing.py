@@ -92,6 +92,8 @@ class PairingManager:
         self._traces: dict[str, SpanContext] = {}
         self._revoke_unsubs: dict[str, CALLBACK_TYPE] = {}
         self._token_lock = asyncio.Lock()
+        # Callers of async_wait_for_request, woken when the request arrives.
+        self._waiters: dict[str, list[asyncio.Future[None]]] = {}
 
     @property
     def _telemetry(self) -> Telemetry:
@@ -199,6 +201,9 @@ class PairingManager:
         if member and (label := self._runtime.member_labels.get(user)):
             data = {**data, "member_label": label}
         self.pending[request_id] = data
+        for waiter in self._waiters.pop(request_id, []):
+            if not waiter.done():
+                waiter.set_result(None)
         if span.context is not None:
             self._traces[request_id] = span.context
         auto = bool(
@@ -292,6 +297,30 @@ class PairingManager:
         persistent_notification.async_dismiss(
             self._hass, f"{DOMAIN}_{issue_id(request_id)}"
         )
+
+    async def async_wait_for_request(self, request_id: str, timeout: float) -> bool:
+        """Wait until the device's pairing request has arrived; False on timeout.
+
+        An app that set QuicHarc up for the user (Ezlo Protect) approves its
+        own phone right after asking to pair; the request reaches Home
+        Assistant through the agent a moment later.
+        """
+        if request_id in self.pending:
+            return True
+        waiter: asyncio.Future[None] = self._hass.loop.create_future()
+        self._waiters.setdefault(request_id, []).append(waiter)
+        try:
+            async with asyncio.timeout(timeout):
+                await waiter
+        except TimeoutError:
+            return False
+        finally:
+            waiters = self._waiters.get(request_id, [])
+            if waiter in waiters:
+                waiters.remove(waiter)
+            if not waiters:
+                self._waiters.pop(request_id, None)
+        return True
 
     async def async_approve(
         self, request_id: str, ha_user_id: str, *, auto: bool = False

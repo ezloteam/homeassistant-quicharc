@@ -7,6 +7,12 @@ approve_device:
     ha_user_id:
       selector:
         text:
+    wait:
+      selector:
+        number:
+          min: 0
+          max: 60
+          unit_of_measurement: s
 deny_device:
   fields:
     device_id:

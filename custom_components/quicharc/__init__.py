@@ -90,6 +90,8 @@ type QuicHarcConfigEntry = ConfigEntry[QuicHarcRuntime]
 SERVICE_APPROVE = "approve_device"
 SERVICE_DENY = "deny_device"
 SERVICE_REVOKE = "revoke_device"
+APPROVE_WAIT = "wait"
+MAX_APPROVE_WAIT = 60
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -385,11 +387,20 @@ def _runtime(hass: HomeAssistant) -> QuicHarcRuntime:
 def _async_register_services(hass: HomeAssistant) -> None:
     async def approve(call: ServiceCall) -> None:
         runtime = _runtime(hass)
+        device_id = call.data["device_id"]
         user_id = call.data.get(CONF_HA_USER_ID) or runtime.entry.data.get(
             CONF_HA_USER_ID
         )
+        if (wait := call.data.get(APPROVE_WAIT, 0)) and not (
+            await runtime.pairing.async_wait_for_request(device_id, wait)
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pairing_not_arrived",
+                translation_placeholders={"device_id": device_id, "wait": f"{wait:g}"},
+            )
         try:
-            await runtime.pairing.async_approve(call.data["device_id"], user_id)
+            await runtime.pairing.async_approve(device_id, user_id)
         except PairingError as err:
             raise HomeAssistantError(str(err)) from err
 
@@ -412,6 +423,11 @@ def _async_register_services(hass: HomeAssistant) -> None:
             {
                 vol.Required("device_id"): cv.string,
                 vol.Optional(CONF_HA_USER_ID): cv.string,
+                # Seconds to wait for the request to arrive (an app approving
+                # its own phone right after asking to pair).
+                vol.Optional(APPROVE_WAIT, default=0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=MAX_APPROVE_WAIT)
+                ),
             }
         ),
     )

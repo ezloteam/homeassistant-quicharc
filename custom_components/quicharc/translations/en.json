@@ -387,6 +387,9 @@
     },
     "backup_no_home": {
       "message": "QuicHarc hasn't finished setting up this home with Ezlo yet. Try the backup again once Remote access shows Ready."
+    },
+    "pairing_not_arrived": {
+      "message": "No pairing request from device {device_id} arrived within {wait} seconds."
     }
   },
   "services": {
@@ -401,6 +404,10 @@
         "ha_user_id": {
           "name": "Home Assistant user",
           "description": "User id the device acts as. Defaults to the owner."
+        },
+        "wait": {
+          "name": "Wait",
+          "description": "Seconds to wait, up to 60, for the device's request to arrive, for an app that approves its own phone right after asking to pair. 0 (the default) fails at once if there's no request."
         }
       }
     },
