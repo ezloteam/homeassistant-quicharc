@@ -40,6 +40,8 @@ from .test_init import (  # noqa: F401  (fixtures)
     _allow_device_sync,
     _data_dir,
     _emit,
+    _grant,
+    _mock_members,
     _requests,
     _wait_for,
     entry_minor_version,
@@ -118,6 +120,29 @@ async def test_service_token_refused_without_device_sync(
     mock_service.enrollments.append(DEVICE_SYNC_ENROLLMENT)
     answer = await _request_token(hass, setup_entry, "t-1")
     assert answer == {"request_id": "t-1", "error": "refused"}
+    assert SERVICE not in setup_entry.runtime_data.data["service_tokens"]
+
+
+async def test_service_token_waits_for_the_owner_to_decide(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """Enrolled but not allowed here: not_allowed, so the service asks again later.
+
+    A token it already had (restored with an older backup) is deleted too,
+    so "Ezlo can't reach your devices until you choose" holds.
+    """
+    runtime = setup_entry.runtime_data
+    _allow_device_sync(setup_entry, mock_service)
+    await _request_token(hass, setup_entry, "t-0")
+    await _wait_for(lambda: SERVICE in runtime.data["service_tokens"])
+    token_id = runtime.data["service_tokens"][SERVICE]
+    runtime.data["device_sync_allowed"] = False
+
+    await runtime.async_refresh_config()
+    assert hass.auth.async_get_refresh_token(token_id) is None
+    assert not [c for c in mock_service.mock_calls if c[0] == "DELETE"]
+    answer = await _request_token(hass, setup_entry, "t-1")
+    assert answer == {"request_id": "t-1", "error": "not_allowed"}
     assert SERVICE not in setup_entry.runtime_data.data["service_tokens"]
 
 
@@ -302,3 +327,78 @@ async def test_http_change_promoted_when_agent_trusts(
         setup_entry.runtime_data.state.forwarded_headers_trusted = False
         await _emit(setup_entry, "state", {"forwarded_headers_trusted": True})
         await _wait_for(lambda: promote.await_count > 0)
+
+
+async def test_confirmed_off_is_finished_after_a_failed_withdrawal(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """The owner confirmed off but the DELETE failed: the next refresh finishes it.
+
+    Only a confirmed off leaves this marker, so this is still the owner's
+    explicit choice, never a restart's.
+    """
+    runtime = setup_entry.runtime_data
+    _allow_device_sync(setup_entry, mock_service)
+    await runtime.async_refresh_config()
+    assert runtime.device_sync is True
+
+    mock_service.delete(f"{API}/homes/{HOME_ID}/enrollments/{SERVICE}", status=503)
+    with pytest.raises(Exception):  # noqa: B017 - QuicHarcConnectionError
+        await runtime.async_set_device_sync(False)
+    assert runtime.data["device_sync_withdraw_pending"] is True
+    assert await runtime.async_service_token_allowed(SERVICE) is False
+
+    mock_service.clear_requests()
+    mock_service.post(f"{API}/homes/{HOME_ID}/grant", json=_grant())
+    mock_service.get(
+        f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
+    )
+    mock_service.get(
+        f"{API}/homes/{HOME_ID}/enrollments",
+        json={"enrollments": [DEVICE_SYNC_ENROLLMENT]},
+    )
+    mock_service.delete(f"{API}/homes/{HOME_ID}/enrollments/{SERVICE}", status=204)
+    _mock_members(mock_service)
+    await runtime.async_refresh_config()
+
+    assert any(
+        c[0] == "DELETE" and str(c[1]).endswith(f"/enrollments/{SERVICE}")
+        for c in mock_service.mock_calls
+    )
+    assert "device_sync_withdraw_pending" not in runtime.data
+    assert runtime.device_sync is False
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "device_sync_unconfirmed") is None
+
+
+async def test_reload_and_restart_never_turn_sync_off(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """Enrolled and allowed: unload, reload and the stop event change nothing."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+    runtime = setup_entry.runtime_data
+    mock_service.post(f"{API}/homes/{HOME_ID}/enrollments", status=201, json={})
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": "switch.quicharc_ezlo_device_sync"},
+        blocking=True,
+    )
+    mock_service.enrollments.append(DEVICE_SYNC_ENROLLMENT)
+    assert runtime.device_sync is True
+
+    # Reloaded straight away, before any delayed save could have run.
+    await hass.config_entries.async_reload(setup_entry.entry_id)
+    runtime = setup_entry.runtime_data
+    await _wait_for(
+        lambda: runtime.device_sync is not None and runtime._unsub_refresh is not None,
+        AGENT_READY_TIMEOUT,
+    )
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(setup_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not [c for c in mock_service.mock_calls if c[0] == "DELETE"]
+    assert runtime.data["device_sync_allowed"] is True
+    assert "device_sync_withdraw_pending" not in runtime.data

@@ -28,10 +28,10 @@ _LOGGER = logging.getLogger(__name__)
 # Ed25519 .sig each and a SHA256SUMS file; the quicharc service serves them
 # to signed-in users at {api}/agent/<version>/<file>. Copy the version and
 # the SHA256SUMS lines here when bumping the agent.
-AGENT_VERSION: Final[str | None] = "0.4.5"
+AGENT_VERSION: Final[str | None] = "0.4.6"
 AGENT_SHA256: Final[dict[str, str]] = {
-    "amd64": "0cccbba99e157b320a7965ef5353cb5b0e99f22c06f3978bba574e1c13300dcf",
-    "arm64": "0d22df5806dcd21758188e7320952bcb88d764bf4448a9f6e832e9629874e6fe",
+    "amd64": "616e39d8b9a628764e6be5988530b4e73879b092d85c86323b1ff25d0120e05a",
+    "arm64": "76307f15c43c2ab1f0a7d9fced07e35c2c4f17ef472c1399617589e2002a09eb",
 }
 # quicharc release/agent-signing-key.pub: raw 32-byte Ed25519 public key, base64.
 AGENT_SIGNING_KEY: Final = "3apvG1OHZlTWRim/+jsycoa/TdtjVvZtwo/1aBgXkBs="

@@ -388,7 +388,7 @@
         },
         "abort": {
           "not_loaded": "QuicHarc isn't running.",
-          "cannot_connect": "Couldn't reach the QuicHarc service, so Ezlo device sync is still on. Try again in a moment."
+          "cannot_connect": "Couldn't reach the QuicHarc service. Ezlo no longer gets access, and QuicHarc finishes turning Ezlo device sync off as soon as it reaches the service."
         }
       }
     },

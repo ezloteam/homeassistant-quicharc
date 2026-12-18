@@ -603,6 +603,14 @@ class PairingManager:
         if allowed is None:
             return await self._async_refuse_token(request_id, "unavailable")
         if not allowed:
+            if self._runtime.device_sync and not self._runtime.device_sync_allowed:
+                # Enrolled, but the owner hasn't allowed it here yet (a repair
+                # asks): ask again later, nothing is unlinked.
+                _LOGGER.info(
+                    "Not giving %s a token until Ezlo device sync is allowed here",
+                    service,
+                )
+                return await self._async_refuse_token(request_id, "not_allowed")
             _LOGGER.warning(
                 "Refusing %s a token: Ezlo device sync isn't turned on here", service
             )

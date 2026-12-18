@@ -131,6 +131,9 @@ REFRESH_TIMEOUT: Final = 300.0
 UPDATE_REQUIRED_RETRY: Final = timedelta(hours=12)
 # Store key: the owner turned Ezlo device sync on in this Home Assistant.
 DEVICE_SYNC_ALLOWED: Final = "device_sync_allowed"
+# Set only when the owner confirmed turning device sync off; a refresh
+# retries the withdrawal while it's set, and nothing else ever withdraws.
+DEVICE_SYNC_WITHDRAW_PENDING: Final = "device_sync_withdraw_pending"
 MIN_REFRESH_DELAY: Final = timedelta(minutes=1)
 
 
@@ -435,6 +438,10 @@ class QuicHarcRuntime:
         if self._stopped:
             return
         self._stopped = True
+        # Saves are delayed by a second; an unload or reload in that second
+        # must not lose the owner's choices.
+        if self.data:
+            await self.store.async_save(self.data)
         if self._unsub_refresh:
             self._unsub_refresh()
             self._unsub_refresh = None
@@ -770,6 +777,20 @@ class QuicHarcRuntime:
             e.get("service_peer_id") == DEVICE_SYNC_PEER and not e.get("withdrawn_at")
             for e in enrollments
         )
+        if self.device_sync and self.data.get(DEVICE_SYNC_WITHDRAW_PENDING):
+            # The owner confirmed off, and the DELETE didn't get through then.
+            try:
+                await self.api.async_withdraw_enrollment(self.home_id, DEVICE_SYNC_PEER)
+            except (QuicHarcApiError, QuicHarcConnectionError) as err:
+                _LOGGER.debug("Can't finish turning device sync off: %s", err)
+                return
+            self.data.pop(DEVICE_SYNC_WITHDRAW_PENDING, None)
+            self.async_save()
+            self.device_sync = False
+            async_clear(self.hass, ISSUE_DEVICE_SYNC_UNCONFIRMED)
+            return
+        if not self.device_sync and self.data.pop(DEVICE_SYNC_WITHDRAW_PENDING, None):
+            self.async_save()
         if self.device_sync and not self.device_sync_allowed:
             # Enrolled, but not allowed here: most likely a restored backup
             # from before sync was turned on, or lost storage. Withdrawing
@@ -787,6 +808,9 @@ class QuicHarcRuntime:
                     "Assistant; Ezlo gets no access until you decide under "
                     "Settings > Repairs"
                 )
+            # Its existing token goes too (the enrollment stays): Ezlo's
+            # devices go offline, not away, until the owner allows it.
+            self.pairing.async_remove_service_token(DEVICE_SYNC_PEER)
             async_raise(
                 self.hass,
                 ISSUE_DEVICE_SYNC_UNCONFIRMED,
@@ -866,7 +890,10 @@ class QuicHarcRuntime:
                 # Allowed before enrolling: the service may ask for its token
                 # as soon as it sees the enrollment.
                 self.data[DEVICE_SYNC_ALLOWED] = True
-                self.async_save()
+                self.data.pop(DEVICE_SYNC_WITHDRAW_PENDING, None)
+                # Written at once: a reload a moment later must still know the
+                # owner allowed it.
+                await self.store.async_save(self.data)
                 try:
                     await self.api.async_enroll(self.home_id, DEVICE_SYNC_PEER)
                 except BaseException:
@@ -875,7 +902,13 @@ class QuicHarcRuntime:
             else:
                 self._async_withdraw_device_sync_consent()
                 self.pairing.async_remove_service_token(DEVICE_SYNC_PEER)
+                # Written at once: if the DELETE doesn't get through, the next
+                # refresh finishes what the owner confirmed.
+                self.data[DEVICE_SYNC_WITHDRAW_PENDING] = True
+                await self.store.async_save(self.data)
                 await self.api.async_withdraw_enrollment(self.home_id, DEVICE_SYNC_PEER)
+                self.data.pop(DEVICE_SYNC_WITHDRAW_PENDING, None)
+                self.async_save()
             self.device_sync = enabled
             async_clear(self.hass, ISSUE_DEVICE_SYNC_OFF)
             async_clear(self.hass, ISSUE_DEVICE_SYNC_UNCONFIRMED)
