@@ -33,6 +33,7 @@ ignore = ["E501"]
 "tests/test_backup.py" = ["F811"]
 "tests/test_approve_wait.py" = ["F811"]
 "tests/test_trial.py" = ["F811"]
+"tests/test_device_sync_api.py" = ["F811"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["custom_components.quicharc", "homeassistant"]

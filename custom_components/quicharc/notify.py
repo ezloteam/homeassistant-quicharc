@@ -1,8 +1,13 @@
 """notify.quicharc: hand notifications to cloud/integrations/homeassistant.
 
-The plugin doesn't deliver anything itself. It fires a quicharc_notification
-event, which the Ezlo cloud integration subscribes to over its WebSocket
-session and delivers through Ezlo's push path (architecture section 4.5).
+The plugin doesn't deliver anything itself. The Ezlo cloud integration
+delivers through Ezlo's push path (architecture section 4.5). It learns of a
+notification from the event entity event.quicharc_notification, which carries
+only an id, and fetches the payload with quicharc.get_notification
+(device_sync_api.py), so the text never reaches the recorder or history.
+
+For integrations that still subscribe to it, the quicharc_notification bus
+event is fired too, until cloud/integrations has moved to the entity.
 """
 
 from __future__ import annotations
@@ -18,7 +23,8 @@ from homeassistant.components.notify import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import EVENT_NOTIFICATION
+from .const import DOMAIN, EVENT_NOTIFICATION
+from .device_sync_api import notification_store
 from .otel import async_get_telemetry
 
 
@@ -63,4 +69,10 @@ class QuicHarcNotificationService(BaseNotificationService):
             }
             if data := kwargs.get(ATTR_DATA):
                 event["data"] = data
+            if target := kwargs.get("target"):
+                event["target"] = list(target)
+            notification_id = notification_store(self.hass).add(event)
+            for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
+                if (entity := entry.runtime_data.notification_entity) is not None:
+                    entity.async_announce(notification_id)
             self.hass.bus.async_fire(EVENT_NOTIFICATION, event)

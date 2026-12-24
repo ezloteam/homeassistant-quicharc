@@ -240,6 +240,21 @@
       "gate_required": {
         "name": "Require Ezlo sign-in for web access"
       }
+    },
+    "event": {
+      "notification": {
+        "name": "Notification",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "notification": "Notification"
+            }
+          },
+          "notification_id": {
+            "name": "Notification id"
+          }
+        }
+      }
     }
   },
   "selector": {
@@ -447,6 +462,15 @@
     },
     "device_sync_off_confirm": {
       "message": "Turning off Ezlo device sync removes your Home Assistant devices from Ezlo, and Ezlo scenes and automations that use them stop working for good. Confirm it under Settings > Repairs."
+    },
+    "device_sync_caller": {
+      "message": "Only an administrator or Ezlo device sync may do this."
+    },
+    "rename_unknown": {
+      "message": "This Home Assistant has no {target}."
+    },
+    "notification_gone": {
+      "message": "That notification is no longer kept; notifications can be fetched for 10 minutes."
     }
   },
   "services": {
@@ -485,6 +509,34 @@
         "device_id": {
           "name": "Device",
           "description": "The device id."
+        }
+      }
+    },
+    "rename": {
+      "name": "Rename for Ezlo device sync",
+      "description": "Sets a device's or an entity's name, as renaming it in the Ezlo app does. Only for administrators and Ezlo device sync.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The device to rename (its name as you set it)."
+        },
+        "entity_id": {
+          "name": "Entity",
+          "description": "The entity to rename."
+        },
+        "name": {
+          "name": "Name",
+          "description": "The new name, or empty to go back to the integration's own."
+        }
+      }
+    },
+    "get_notification": {
+      "name": "Get notification",
+      "description": "Returns a notification notify.quicharc sent in the last 10 minutes, for Ezlo device sync to deliver. Only for administrators and Ezlo device sync.",
+      "fields": {
+        "notification_id": {
+          "name": "Notification id",
+          "description": "From the Notification event entity."
         }
       }
     }

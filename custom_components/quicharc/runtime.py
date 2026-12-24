@@ -232,6 +232,8 @@ class QuicHarcRuntime:
         self.member_labels: dict[str, str] = {}
         # Ezlo cloud's backup list and when it was read (backup.py).
         self.backup_cache: tuple[float, dict[str, Any]] | None = None
+        # event.quicharc_notification, once added (device_sync_api.py).
+        self.notification_entity: Any = None
         self.pairing = PairingManager(self)
         self.lan = LanAdvertiser(hass)
         self._lan_lock = asyncio.Lock()

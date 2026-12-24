@@ -55,6 +55,7 @@ from .const import (
     YAML_ENVIRONMENTS,
     environment_from_config,
 )
+from .device_sync_api import async_register_device_sync_services
 from .external_url import async_sync_external_url
 from .http_setup import async_after_start, async_ensure_http_config
 from .oauth import (
@@ -70,7 +71,12 @@ from .tokens import remove_token
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.EVENT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 # Set up from the UI; the only YAML is a developer switch to Ezlo staging.
 CONFIG_SCHEMA = vol.Schema(
     {
@@ -385,6 +391,8 @@ def _runtime(hass: HomeAssistant) -> QuicHarcRuntime:
 
 
 def _async_register_services(hass: HomeAssistant) -> None:
+    async_register_device_sync_services(hass)
+
     async def approve(call: ServiceCall) -> None:
         runtime = _runtime(hass)
         device_id = call.data["device_id"]

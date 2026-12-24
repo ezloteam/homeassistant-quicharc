@@ -25,3 +25,21 @@ revoke_device:
       required: true
       selector:
         text:
+rename:
+  fields:
+    device_id:
+      selector:
+        device:
+    entity_id:
+      selector:
+        entity:
+    name:
+      required: true
+      selector:
+        text:
+get_notification:
+  fields:
+    notification_id:
+      required: true
+      selector:
+        text:
