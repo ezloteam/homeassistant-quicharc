@@ -588,7 +588,7 @@ async def test_service_peer_token(
         "token_request",
         {
             "request_id": "t-1",
-            "peer_id": "svc-1",
+            "peer_id": "integrations-homeassistant",
             "service": "integrations-homeassistant",
             "ezlo_user_uuid": OWNER,
         },
@@ -614,7 +614,7 @@ async def test_service_peer_token(
         "token_request",
         {
             "request_id": "t-2",
-            "peer_id": "svc-1",
+            "peer_id": "integrations-homeassistant",
             "service": "integrations-homeassistant",
             "ezlo_user_uuid": OWNER,
         },
@@ -1016,7 +1016,7 @@ async def test_device_sync_switch(
         "token_request",
         {
             "request_id": "t-7",
-            "peer_id": "svc-1",
+            "peer_id": "integrations-homeassistant",
             "service": "integrations/homeassistant",
             "ezlo_user_uuid": OWNER,
         },
@@ -1172,6 +1172,7 @@ async def test_enrollment_revocation_deletes_service_token(
         {
             "request_id": "t-1",
             "service": "integrations-homeassistant",
+            "peer_id": "integrations-homeassistant",
             "ezlo_user_uuid": OWNER,
         },
     )

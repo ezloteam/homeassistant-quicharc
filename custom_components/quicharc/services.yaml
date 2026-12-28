@@ -43,3 +43,43 @@ get_notification:
       required: true
       selector:
         text:
+update_area:
+  fields:
+    action:
+      required: true
+      selector:
+        select:
+          options:
+            - create
+            - rename
+            - delete
+            - assign
+    area_id:
+      selector:
+        area:
+    name:
+      selector:
+        text:
+    device_id:
+      selector:
+        device:
+    entity_id:
+      selector:
+        entity:
+automation_config:
+  fields:
+    action:
+      required: true
+      selector:
+        select:
+          options:
+            - get
+            - save
+            - delete
+    id:
+      required: true
+      selector:
+        text:
+    config:
+      selector:
+        object:

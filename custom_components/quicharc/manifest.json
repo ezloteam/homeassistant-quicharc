@@ -2,6 +2,7 @@
   "domain": "quicharc",
   "name": "QuicHarc",
   "after_dependencies": [
+    "config",
     "my",
     "web_rtc"
   ],
@@ -22,5 +23,5 @@
     "ruamel.yaml>=0.18"
   ],
   "single_config_entry": true,
-  "version": "0.2.40"
+  "version": "0.2.41"
 }

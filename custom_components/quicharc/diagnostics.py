@@ -111,6 +111,9 @@ async def async_get_config_entry_diagnostics(
                     "revocations": len(config.revocations),
                 },
             },
+            "service_peers": {
+                peer_id: peer.diagnostics() for peer_id, peer in runtime.peers.items()
+            },
             "backups": backups,
             "lan": None
             if runtime.lan.advertised is None

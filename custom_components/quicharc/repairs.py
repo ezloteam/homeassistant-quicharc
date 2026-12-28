@@ -18,14 +18,13 @@ from .agent_client import AgentError
 from .const import (
     CONF_HA_USER_ID,
     DOMAIN,
-    ISSUE_DEVICE_SYNC_OFF,
-    ISSUE_DEVICE_SYNC_UNCONFIRMED,
     ISSUE_IDENTITY_CONFLICT,
     ISSUE_PAIRING_PREFIX,
     ISSUE_RESTART_REQUIRED,
 )
 from .otel import async_get_telemetry
 from .pairing import PairingError, request_placeholders
+from .runtime import DEVICE_SYNC_SPEC
 from .schema import vol
 from .tokens import async_selectable_users
 
@@ -165,20 +164,24 @@ def _loaded_runtime(hass: HomeAssistant) -> Any:
     return entries[0].runtime_data if entries else None
 
 
-async def _async_set_sync(flow: RepairsFlow, enabled: bool) -> FlowResult:
-    """Turn Ezlo device sync on or off from a repair flow."""
+async def _async_set_peer(flow: RepairsFlow, peer_id: str, enabled: bool) -> FlowResult:
+    """Turn a service peer on or off from a repair flow."""
     runtime = _loaded_runtime(flow.hass)
     if runtime is None or runtime.home_id is None:
         return flow.async_abort(reason="not_loaded")
     try:
-        await runtime.async_set_device_sync(enabled)
+        await runtime.peers[peer_id].async_set(enabled)
     except Exception:
         return flow.async_abort(reason="cannot_connect")
     return flow.async_create_entry(data={})
 
 
-class DeviceSyncOffRepairFlow(RepairsFlow):
-    """Confirm turning Ezlo device sync off, which removes devices from Ezlo."""
+class PeerOffRepairFlow(RepairsFlow):
+    """Confirm turning a service peer off (its own words in strings.json)."""
+
+    def __init__(self, peer_id: str) -> None:
+        """Initialize for one peer."""
+        self._peer_id = peer_id
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -191,19 +194,26 @@ class DeviceSyncOffRepairFlow(RepairsFlow):
     ) -> FlowResult:
         """Withdraw the enrollment on confirmation."""
         if user_input is not None:
-            return await _async_set_sync(self, False)
+            return await _async_set_peer(self, self._peer_id, False)
         return self.async_show_form(step_id="confirm")
 
 
-class DeviceSyncUnconfirmedRepairFlow(RepairsFlow):
+class PeerUnconfirmedRepairFlow(RepairsFlow):
     """Enrolled but not allowed here: allow it, or turn it off."""
+
+    def __init__(self, peer_id: str, translation_key: str) -> None:
+        """Initialize for one peer."""
+        self._peer_id = peer_id
+        self._translation_key = translation_key
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Ask which."""
         if user_input and ACTION in user_input:
-            return await _async_set_sync(self, user_input[ACTION] == ALLOW)
+            return await _async_set_peer(
+                self, self._peer_id, user_input[ACTION] == ALLOW
+            )
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -211,7 +221,7 @@ class DeviceSyncUnconfirmedRepairFlow(RepairsFlow):
                     vol.Required(ACTION, default=ALLOW): SelectSelector(
                         SelectSelectorConfig(
                             options=[ALLOW, TURN_OFF],
-                            translation_key="device_sync_action",
+                            translation_key=self._translation_key,
                         )
                     ),
                 }
@@ -231,8 +241,9 @@ async def async_create_fix_flow(
         return RestartRepairFlow()
     if issue_id == ISSUE_IDENTITY_CONFLICT:
         return IdentityConflictRepairFlow()
-    if issue_id == ISSUE_DEVICE_SYNC_OFF:
-        return DeviceSyncOffRepairFlow()
-    if issue_id == ISSUE_DEVICE_SYNC_UNCONFIRMED:
-        return DeviceSyncUnconfirmedRepairFlow()
+    for spec in (DEVICE_SYNC_SPEC,):
+        if issue_id == spec.issue_off:
+            return PeerOffRepairFlow(spec.peer_id)
+        if issue_id == spec.issue_unconfirmed:
+            return PeerUnconfirmedRepairFlow(spec.peer_id, f"{spec.key}_action")
     return ConfirmRepairFlow()

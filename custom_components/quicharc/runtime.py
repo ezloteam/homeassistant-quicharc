@@ -60,8 +60,6 @@ from .const import (
     ISSUE_AGENT_UPDATE_RECOMMENDED,
     ISSUE_AGENT_VERIFY_FAILED,
     ISSUE_CLOCK_SKEW,
-    ISSUE_DEVICE_SYNC_OFF,
-    ISSUE_DEVICE_SYNC_UNCONFIRMED,
     ISSUE_DOMAIN_BROKEN,
     ISSUE_HOME_REMOVED,
     ISSUE_IDENTITY_CONFLICT,
@@ -81,6 +79,7 @@ from .otel import AnySpan, SpanContext, Telemetry
 from .otel.metrics import AGENT_CONNECTED, REPAIRS_ACTIVE
 from .otel.otlp import MetricPoint
 from .pairing import PairingManager
+from .service_peers import PeerAccess, PeerSpec
 from .tokens import ha_url
 
 if TYPE_CHECKING:
@@ -134,6 +133,14 @@ DEVICE_SYNC_ALLOWED: Final = "device_sync_allowed"
 # Set only when the owner confirmed turning device sync off; a refresh
 # retries the withdrawal while it's set, and nothing else ever withdraws.
 DEVICE_SYNC_WITHDRAW_PENDING: Final = "device_sync_withdraw_pending"
+
+DEVICE_SYNC_SPEC: Final = PeerSpec(
+    peer_id=DEVICE_SYNC_PEER,
+    key="device_sync",
+    label="Ezlo device sync",
+    allowed_key=DEVICE_SYNC_ALLOWED,
+    pending_key=DEVICE_SYNC_WITHDRAW_PENDING,
+)
 MIN_REFRESH_DELAY: Final = timedelta(minutes=1)
 
 
@@ -221,7 +228,6 @@ class QuicHarcRuntime:
         self.data: dict[str, Any] = {"devices": {}, "service_tokens": {}}
         self.state = AgentState()
         self.home_config: HomeGrant | None = None
-        self.device_sync: bool | None = None
         self.home_public_key: str | None = None
         self.home_key_fingerprint: str | None = None
         self.last_refresh: datetime | None = None
@@ -235,6 +241,10 @@ class QuicHarcRuntime:
         # event.quicharc_notification, once added (device_sync_api.py).
         self.notification_entity: Any = None
         self.pairing = PairingManager(self)
+        # The cloud services that reach Home Assistant as service peers.
+        self.peers: dict[str, PeerAccess] = {
+            spec.peer_id: PeerAccess(self, spec) for spec in (DEVICE_SYNC_SPEC,)
+        }
         self.lan = LanAdvertiser(hass)
         self._lan_lock = asyncio.Lock()
         self._lan_key: tuple[str | None, str | None, int | None] | None = None
@@ -739,10 +749,10 @@ class QuicHarcRuntime:
                 continue
             if revocation.get("type") == "enrollment":
                 service = SERVICE_PEER_ALIASES.get(subject, subject)
-                self.pairing.async_remove_service_token(service)
-                if service == DEVICE_SYNC_PEER:
-                    self.device_sync = False
-                    self._async_withdraw_device_sync_consent()
+                if (peer := self.peers.get(service)) is not None:
+                    peer.async_revoked()
+                else:
+                    self.pairing.async_remove_service_token(service)
             elif revocation.get("type") == "device":
                 self.pairing.async_handle_revoked({"device_id": subject})
 
@@ -768,153 +778,50 @@ class QuicHarcRuntime:
             )
 
     async def _async_refresh_device_sync(self) -> None:
-        """Read whether the home is enrolled with Ezlo device sync."""
+        """Read the home's enrollments, for every service peer (service_peers.py)."""
         assert self.home_id is not None
         try:
             enrollments = await self.api.async_enrollments(self.home_id)
         except (QuicHarcApiError, QuicHarcConnectionError) as err:
             _LOGGER.debug("Can't list enrollments: %s", err)
             return
-        self.device_sync = any(
-            e.get("service_peer_id") == DEVICE_SYNC_PEER and not e.get("withdrawn_at")
-            for e in enrollments
-        )
-        if self.device_sync and self.data.get(DEVICE_SYNC_WITHDRAW_PENDING):
-            # The owner confirmed off, and the DELETE didn't get through then.
-            try:
-                await self.api.async_withdraw_enrollment(self.home_id, DEVICE_SYNC_PEER)
-            except (QuicHarcApiError, QuicHarcConnectionError) as err:
-                _LOGGER.debug("Can't finish turning device sync off: %s", err)
-                return
-            self.data.pop(DEVICE_SYNC_WITHDRAW_PENDING, None)
-            self.async_save()
-            self.device_sync = False
-            async_clear(self.hass, ISSUE_DEVICE_SYNC_UNCONFIRMED)
-            return
-        if not self.device_sync and self.data.pop(DEVICE_SYNC_WITHDRAW_PENDING, None):
-            self.async_save()
-        if self.device_sync and not self.device_sync_allowed:
-            # Enrolled, but not allowed here: most likely a restored backup
-            # from before sync was turned on, or lost storage. Withdrawing
-            # would remove the owner's devices from Ezlo and break their
-            # scenes for good, so a restart or reload never does; tokens are
-            # refused until the owner decides in the repair.
-            if (
-                ir.async_get(self.hass).async_get_issue(
-                    DOMAIN, ISSUE_DEVICE_SYNC_UNCONFIRMED
-                )
-                is None
-            ):
-                _LOGGER.warning(
-                    "Ezlo device sync is on in Ezlo but not allowed in this Home "
-                    "Assistant; Ezlo gets no access until you decide under "
-                    "Settings > Repairs"
-                )
-            # Its existing token goes too (the enrollment stays): Ezlo's
-            # devices go offline, not away, until the owner allows it.
-            self.pairing.async_remove_service_token(DEVICE_SYNC_PEER)
-            async_raise(
-                self.hass,
-                ISSUE_DEVICE_SYNC_UNCONFIRMED,
-                is_fixable=True,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key=ISSUE_DEVICE_SYNC_UNCONFIRMED,
-            )
-            return
-        async_clear(self.hass, ISSUE_DEVICE_SYNC_UNCONFIRMED)
-        if not self.device_sync and self.device_sync_allowed:
-            # Withdrawn elsewhere: the service's token goes, and turning device
-            # sync on again happens here, in Home Assistant.
-            _LOGGER.info("Ezlo device sync is no longer enrolled; removing its token")
-            self.pairing.async_remove_service_token(DEVICE_SYNC_PEER)
-            self._async_withdraw_device_sync_consent()
+        for peer in self.peers.values():
+            await peer.async_refresh(enrollments)
+
+    # Ezlo device sync, by its names from before there were other peers.
+
+    @property
+    def device_sync(self) -> bool | None:
+        """Whether the home is enrolled with Ezlo device sync."""
+        return self.peers[DEVICE_SYNC_PEER].enrolled
+
+    @device_sync.setter
+    def device_sync(self, value: bool | None) -> None:
+        self.peers[DEVICE_SYNC_PEER].enrolled = value
 
     @property
     def device_sync_allowed(self) -> bool:
         """Whether the owner turned Ezlo device sync on in this Home Assistant."""
-        return bool(self.data.get(DEVICE_SYNC_ALLOWED))
+        return self.peers[DEVICE_SYNC_PEER].allowed
 
     @callback
     def _async_withdraw_device_sync_consent(self) -> None:
-        if self.data.get(DEVICE_SYNC_ALLOWED):
-            self.data[DEVICE_SYNC_ALLOWED] = False
-            self.async_save()
+        self.peers[DEVICE_SYNC_PEER].withdraw_consent()
 
     async def async_service_token_allowed(self, service: str) -> bool | None:
-        """Whether a service peer may get a Home Assistant token now.
-
-        Only with the owner's local choice and a current enrollment, read
-        fresh from the quicharc service. None when the enrollment can't be
-        read, so the service can ask again later.
-        """
-        if service != DEVICE_SYNC_PEER or not self.device_sync_allowed:
+        """Whether a service peer may get a Home Assistant token now."""
+        if (peer := self.peers.get(service)) is None:
             return False
-        if self.home_id is None:
-            return None
-        try:
-            enrollments = await self.api.async_enrollments(self.home_id)
-        except (QuicHarcApiError, QuicHarcConnectionError) as err:
-            _LOGGER.debug("Can't check the device sync enrollment: %s", err)
-            return None
-        return any(
-            e.get("service_peer_id") == DEVICE_SYNC_PEER and not e.get("withdrawn_at")
-            for e in enrollments
-        )
+        return await peer.async_token_allowed()
 
     @callback
     def async_request_device_sync_off(self) -> None:
         """Ask the owner to confirm: turning sync off removes devices from Ezlo."""
-        async_raise(
-            self.hass,
-            ISSUE_DEVICE_SYNC_OFF,
-            is_fixable=True,
-            is_persistent=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_DEVICE_SYNC_OFF,
-        )
+        self.peers[DEVICE_SYNC_PEER].async_request_off()
 
     async def async_set_device_sync(self, enabled: bool) -> None:
-        """Enroll the home with, or withdraw it from, cloud/integrations/homeassistant.
-
-        The cloud integration picks up a new enrollment by polling and then
-        asks the agent for a Home Assistant token (token_request).
-        """
-        assert self.home_id is not None
-        with self.telemetry.span(
-            "device_sync.set",
-            attributes={
-                "quicharc.device_sync": enabled,
-                "quicharc.service_peer": DEVICE_SYNC_PEER,
-                "quicharc.home_id": self.home_id,
-            },
-        ):
-            if enabled:
-                # Allowed before enrolling: the service may ask for its token
-                # as soon as it sees the enrollment.
-                self.data[DEVICE_SYNC_ALLOWED] = True
-                self.data.pop(DEVICE_SYNC_WITHDRAW_PENDING, None)
-                # Written at once: a reload a moment later must still know the
-                # owner allowed it.
-                await self.store.async_save(self.data)
-                try:
-                    await self.api.async_enroll(self.home_id, DEVICE_SYNC_PEER)
-                except BaseException:
-                    self._async_withdraw_device_sync_consent()
-                    raise
-            else:
-                self._async_withdraw_device_sync_consent()
-                self.pairing.async_remove_service_token(DEVICE_SYNC_PEER)
-                # Written at once: if the DELETE doesn't get through, the next
-                # refresh finishes what the owner confirmed.
-                self.data[DEVICE_SYNC_WITHDRAW_PENDING] = True
-                await self.store.async_save(self.data)
-                await self.api.async_withdraw_enrollment(self.home_id, DEVICE_SYNC_PEER)
-                self.data.pop(DEVICE_SYNC_WITHDRAW_PENDING, None)
-                self.async_save()
-            self.device_sync = enabled
-            async_clear(self.hass, ISSUE_DEVICE_SYNC_OFF)
-            async_clear(self.hass, ISSUE_DEVICE_SYNC_UNCONFIRMED)
-            self.async_notify()
+        """Enroll the home with, or withdraw it from, cloud/integrations/homeassistant."""
+        await self.peers[DEVICE_SYNC_PEER].async_set(enabled)
 
     async def async_push_config(self) -> None:
         """Send the current configuration to the agent."""

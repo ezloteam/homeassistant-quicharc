@@ -61,11 +61,18 @@ def _token_answers(hass: HomeAssistant) -> list[dict]:
     ]
 
 
-async def _request_token(hass: HomeAssistant, entry, request_id: str) -> dict:
+async def _request_token(
+    hass: HomeAssistant, entry, request_id: str, peer_id: str = SERVICE
+) -> dict:
     await _emit(
         entry,
         "token_request",
-        {"request_id": request_id, "service": SERVICE, "ezlo_user_uuid": OWNER},
+        {
+            "request_id": request_id,
+            "service": SERVICE,
+            "peer_id": peer_id,
+            "ezlo_user_uuid": OWNER,
+        },
     )
     await _wait_for(
         lambda: any(a["request_id"] == request_id for a in _token_answers(hass))

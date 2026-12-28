@@ -1,4 +1,4 @@
-"""Web access switch."""
+"""Switches: web access, Ezlo sign-in and Ezlo device sync."""
 
 from __future__ import annotations
 

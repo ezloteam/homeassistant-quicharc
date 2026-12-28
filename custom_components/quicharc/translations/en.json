@@ -471,6 +471,9 @@
     },
     "notification_gone": {
       "message": "That notification is no longer kept; notifications can be fetched for 10 minutes."
+    },
+    "admin_change_refused": {
+      "message": "Home Assistant didn't accept it: {message}"
     }
   },
   "services": {
@@ -537,6 +540,50 @@
         "notification_id": {
           "name": "Notification id",
           "description": "From the Notification event entity."
+        }
+      }
+    },
+    "update_area": {
+      "name": "Update an area for Ezlo device sync",
+      "description": "Creates, renames or deletes an area, or puts a device or an entity in an area, for the Ezlo app. Only for administrators and Ezlo device sync.",
+      "fields": {
+        "action": {
+          "name": "Action",
+          "description": "create, rename, delete or assign."
+        },
+        "area_id": {
+          "name": "Area",
+          "description": "The area to rename, delete or assign to; empty to take a device or entity out of its area."
+        },
+        "name": {
+          "name": "Name",
+          "description": "The area's name, to create or rename."
+        },
+        "device_id": {
+          "name": "Device",
+          "description": "The device to assign."
+        },
+        "entity_id": {
+          "name": "Entity",
+          "description": "The entity to assign."
+        }
+      }
+    },
+    "automation_config": {
+      "name": "Automation config for Ezlo device sync",
+      "description": "Reads, saves or deletes an automation's configuration, as Home Assistant's automation editor does, for the Ezlo app. Only for administrators and Ezlo device sync.",
+      "fields": {
+        "action": {
+          "name": "Action",
+          "description": "get, save or delete."
+        },
+        "id": {
+          "name": "Automation id",
+          "description": "The automation's id in automations.yaml."
+        },
+        "config": {
+          "name": "Configuration",
+          "description": "The automation's configuration, to save."
         }
       }
     }

@@ -510,9 +510,11 @@ class PairingManager:
             if token is None:
                 del tokens[service]
                 continue
+            peer = self._runtime.peers.get(service)
             if (
                 token.access_token_expiration <= SERVICE_TOKEN_LIFETIME
-                and self._runtime.device_sync_allowed
+                and peer is not None
+                and peer.allowed
             ):
                 continue
             _LOGGER.info("Replacing the long-lived Home Assistant token of %s", service)
@@ -581,7 +583,6 @@ class PairingManager:
         request_id = data.get("request_id")
         service = data.get("service")
         entry = self._runtime.entry
-        user_id = entry.data.get(CONF_HA_USER_ID)
         if not isinstance(request_id, str):
             _LOGGER.warning(
                 "Ignoring malformed token request (fields %s)", sorted(data)
@@ -590,11 +591,18 @@ class PairingManager:
         if not isinstance(service, str):
             return await self._async_refuse_token(request_id, "bad_request")
         service = SERVICE_PEER_ALIASES.get(service, service)
-        if service not in SERVICE_PEER_CLIENT_NAMES:
+        peer = self._runtime.peers.get(service)
+        if service not in SERVICE_PEER_CLIENT_NAMES or peer is None:
             _LOGGER.warning("Refusing a token to unknown service %r", service)
             return await self._async_refuse_token(request_id, "refused")
-        if not user_id:
-            _LOGGER.warning("No Home Assistant user configured for service tokens")
+        # A peer gets only its own token: the service it names must be the
+        # one its grant says it is (the grant's subject is the peer's id).
+        if data.get("peer_id") != service:
+            _LOGGER.warning(
+                "Refusing a token for %s to another peer %r",
+                service,
+                data.get("peer_id"),
+            )
             return await self._async_refuse_token(request_id, "refused")
         if data.get("ezlo_user_uuid") != entry.data.get(CONF_EZLO_USER_UUID):
             _LOGGER.warning("Refusing %s a token for a different Ezlo user", service)
@@ -602,19 +610,25 @@ class PairingManager:
         allowed = await self._runtime.async_service_token_allowed(service)
         if allowed is None:
             return await self._async_refuse_token(request_id, "unavailable")
+        label = peer.spec.label
         if not allowed:
-            if self._runtime.device_sync and not self._runtime.device_sync_allowed:
+            if peer.enrolled and not peer.allowed:
                 # Enrolled, but the owner hasn't allowed it here yet (a repair
                 # asks): ask again later, nothing is unlinked.
                 _LOGGER.info(
-                    "Not giving %s a token until Ezlo device sync is allowed here",
-                    service,
+                    "Not giving %s a token until %s is allowed here", service, label
                 )
                 return await self._async_refuse_token(request_id, "not_allowed")
             _LOGGER.warning(
-                "Refusing %s a token: Ezlo device sync isn't turned on here", service
+                "Refusing %s a token: %s isn't turned on here", service, label
             )
             return await self._async_refuse_token(request_id, "refused")
+        user_id = await peer.async_token_user_id()
+        if not user_id:
+            # The peer's own user is deactivated (a repair says so), or no
+            # owner user is configured.
+            _LOGGER.warning("No Home Assistant user %s may get a token as", service)
+            return await self._async_refuse_token(request_id, "not_allowed")
         try:
             with child_span(
                 "token.mint", attributes={"quicharc.token.kind": "service"}

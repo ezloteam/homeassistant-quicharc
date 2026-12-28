@@ -19,7 +19,7 @@ from homeassistant.auth.models import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import IOS_CLIENT_ID, SERVICE_PEER_CLIENT_NAMES
+from .const import DOMAIN, IOS_CLIENT_ID, SERVICE_PEER_CLIENT_NAMES
 
 # Short enough that a token a service lost stops working within weeks. The
 # service asks the home for a new one when Home Assistant rejects it, and
@@ -31,12 +31,27 @@ class TokenError(HomeAssistantError):
     """A token can't be minted."""
 
 
+def service_peer_user_ids(hass: HomeAssistant) -> set[str]:
+    """Return the users QuicHarc created for service peers (service_peers.py).
+
+    They belong to a cloud service: nobody pairs a device as one.
+    """
+    ids: set[str] = set()
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        runtime = getattr(entry, "runtime_data", None)
+        for peer in getattr(runtime, "peers", {}).values():
+            if user_id := peer.own_user_id:
+                ids.add(user_id)
+    return ids
+
+
 async def async_selectable_users(hass: HomeAssistant) -> list[User]:
     """Return the users a device may be paired as."""
+    peers = service_peer_user_ids(hass)
     return [
         user
         for user in await hass.auth.async_get_users()
-        if user.is_active and not user.system_generated
+        if user.is_active and not user.system_generated and user.id not in peers
     ]
 
 
@@ -64,6 +79,8 @@ async def async_mint_device_token(
     the external authentication bridge.
     """
     user = await _async_user(hass, user_id)
+    if user.id in service_peer_user_ids(hass):
+        raise TokenError(f"Home Assistant user {user_id} belongs to a cloud service")
     refresh_token = await hass.auth.async_create_refresh_token(
         user,
         client_id=IOS_CLIENT_ID,
