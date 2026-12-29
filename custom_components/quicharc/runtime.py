@@ -140,6 +140,9 @@ DEVICE_SYNC_SPEC: Final = PeerSpec(
     label="Ezlo device sync",
     allowed_key=DEVICE_SYNC_ALLOWED,
     pending_key=DEVICE_SYNC_WITHDRAW_PENDING,
+    # Its own user, not an administrator: what it does beyond reading and
+    # control goes through quicharc.rename, update_area and automation_config.
+    user_name="Ezlo device sync",
 )
 MIN_REFRESH_DELAY: Final = timedelta(minutes=1)
 
@@ -731,6 +734,10 @@ class QuicHarcRuntime:
             # Never re-arm after async_stop, or a cancelled refresh would leave
             # an orphaned timer refreshing for an unloaded entry.
             if next_refresh is not None and not self._stopped:
+                # Two refreshes can overlap (a revocation's and a scheduled
+                # one): the later timer replaces the earlier, never leaks it.
+                if self._unsub_refresh:
+                    self._unsub_refresh()
                 self._unsub_refresh = async_track_point_in_utc_time(
                     self.hass, self.async_refresh_config, next_refresh
                 )
@@ -1027,8 +1034,14 @@ class QuicHarcRuntime:
     def _on_event(self, event: str, data: dict[str, Any]) -> None:
         if event == "state":
             trusted_before = self.state.forwarded_headers_trusted
+            edge_before = self.state.edge
             self.state.update(data)
             self._sync_identity_conflict()
+            if self.state.edge == "connected" and edge_before != "connected":
+                # A withdrawal while the home was offline isn't replayed as a
+                # "revoked" event (the agent applies the grant's list
+                # silently), so read the enrollments once per reconnect.
+                self._async_recheck_enrollments()
             if self.state.forwarded_headers_trusted and not trusted_before:
                 # The agent's own check passed: promote a staged HTTP change
                 # now too, in case the check at start ran too early.
@@ -1061,6 +1074,16 @@ class QuicHarcRuntime:
             _LOGGER.log(level, "agent: %s", data.get("message"))
             return
         self.async_notify()
+
+    @callback
+    def _async_recheck_enrollments(self) -> None:
+        if self.home_id is None or self._stopped:
+            return
+        self.entry.async_create_background_task(
+            self.hass,
+            self._async_refresh_device_sync(),
+            "quicharc enrollments on reconnect",
+        )
 
     @callback
     def _async_handle_identity_conflict(self, data: dict[str, Any]) -> None:
@@ -1129,9 +1152,8 @@ class QuicHarcRuntime:
             },
         ):
             self._apply_revocations([{"type": kind, "subject": data.get("device_id")}])
-            # The agent reports only devices it was connected to; the grant's
-            # revocation list names the others, so fetch it now rather than
-            # at the next scheduled refresh.
+            # Refresh the grant now too, rather than at the next scheduled
+            # refresh, so its revocation list and the enrollments catch up.
             self.entry.async_create_background_task(
                 self.hass, self.async_refresh_config(), "quicharc revocation refresh"
             )

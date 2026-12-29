@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from custom_components.quicharc.const import DOMAIN
 from custom_components.quicharc.service_peers import PeerAccess, PeerSpec
 from custom_components.quicharc.tokens import async_selectable_users
@@ -74,15 +76,45 @@ async def test_a_peer_gets_only_its_own_token(
     assert "token" in answer
 
 
-async def test_device_sync_tokens_stay_the_owners(
+async def test_device_sync_gets_its_own_non_admin_user(
     hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker, hass_admin_user
 ) -> None:
-    """Until device sync has its own user, its token is the owner's."""
+    """Release B: device sync's token is for "Ezlo device sync", in system-users."""
     runtime = setup_entry.runtime_data
     _on(setup_entry, mock_service)
     answer = await _request_token(hass, setup_entry, "d-1", PEER)
-    assert answer["token"]["ha_user_id"] == hass_admin_user.id
-    assert "device_sync_user_id" not in runtime.data
+    user = await hass.auth.async_get_user(runtime.data["device_sync_user_id"])
+    assert answer["token"]["ha_user_id"] == user.id != hass_admin_user.id
+    assert user.name == "Ezlo device sync"
+    assert [g.id for g in user.groups] == [GROUP_ID_USER]
+    assert not user.is_admin
+
+
+async def test_the_owners_token_is_retired_after_the_update(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker, hass_admin_user
+) -> None:
+    """A token device sync still holds for the owner is retired at the next
+    refresh, so it asks at once for one for its own user; never withdrawn."""
+    from custom_components.quicharc.tokens import async_mint_service_token
+
+    runtime = setup_entry.runtime_data
+    _on(setup_entry, mock_service)
+    owners, _ = await async_mint_service_token(hass, hass_admin_user.id, PEER)
+    runtime.data["service_tokens"][PEER] = owners.id
+
+    await runtime.async_refresh_config()
+    assert hass.auth.async_get_refresh_token(owners.id) is None
+    assert PEER not in runtime.data["service_tokens"]
+    assert runtime.device_sync is True
+    assert not [c for c in mock_service.mock_calls if c[0] == "DELETE"]
+
+    answer = await _request_token(hass, setup_entry, "d-2", PEER)
+    assert answer["token"]["ha_user_id"] == runtime.data["device_sync_user_id"]
+    # Its own token isn't retired at the next refresh.
+    await _wait_for(lambda: PEER in runtime.data["service_tokens"])
+    own = runtime.data["service_tokens"][PEER]
+    await runtime.async_refresh_config()
+    assert runtime.data["service_tokens"][PEER] == own
 
 
 async def test_a_peer_with_its_own_user(
@@ -126,3 +158,79 @@ async def test_a_peer_with_its_own_user(
     await runtime.peers[PEER].async_set(False)
     assert await hass.auth.async_get_user(again.id) is None
     assert "device_sync_user_id" not in runtime.data
+
+
+@pytest.mark.parametrize("signal", ["refresh", "revoked_event"])
+async def test_a_withdrawal_from_an_app_is_taken_cleanly(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker, signal: str
+) -> None:
+    """The owner withdraws device sync in an Ezlo app: consent, token and user go,
+    the switch shows off, any pending off-repair closes; nothing re-enrolls."""
+    runtime = setup_entry.runtime_data
+    _on(setup_entry, mock_service)
+    await _request_token(hass, setup_entry, "w-1", PEER)
+    await _wait_for(lambda: PEER in runtime.data["service_tokens"])
+    user_id = runtime.data["device_sync_user_id"]
+    runtime.async_request_device_sync_off()  # the owner had flipped the switch
+
+    mock_service.enrollments[:] = [
+        {
+            "home_id": HOME_ID,
+            "service_peer_id": PEER,
+            "withdrawn_at": "2026-12-29T10:00:00Z",
+        }
+    ]
+    if signal == "refresh":
+        await runtime.async_refresh_config()
+    else:
+        await _emit(setup_entry, "revoked", {"device_id": PEER, "type": "enrollment"})
+    await _wait_for(lambda: "device_sync_user_id" not in runtime.data)
+    await hass.async_block_till_done()
+
+    assert not runtime.device_sync_allowed
+    assert runtime.device_sync is False
+    assert PEER not in runtime.data["service_tokens"]
+    assert await hass.auth.async_get_user(user_id) is None
+    assert hass.states.get("switch.quicharc_ezlo_device_sync").state == "off"
+    registry = ir.async_get(hass)
+    assert registry.async_get_issue(DOMAIN, "device_sync_off") is None
+    assert registry.async_get_issue(DOMAIN, "device_sync_unconfirmed") is None
+    assert not [
+        c
+        for c in mock_service.mock_calls
+        if c[0] in ("POST", "DELETE") and "/enrollments" in str(c[1])
+    ]
+
+    # The next refresh changes nothing: no repair loop, no re-enrolling.
+    await runtime.async_refresh_config()
+    assert registry.async_get_issue(DOMAIN, "device_sync_unconfirmed") is None
+    assert not runtime.device_sync_allowed
+
+
+async def test_a_withdrawal_while_offline_is_seen_on_reconnect(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """Withdrawn in an app while the home was offline: no "revoked" event
+    comes, so the plugin reads the enrollments when the edge reconnects."""
+    runtime = setup_entry.runtime_data
+    _on(setup_entry, mock_service)
+    await _emit(setup_entry, "state", {"edge": "disconnected"})
+    mock_service.enrollments[:] = [
+        {
+            "home_id": HOME_ID,
+            "service_peer_id": PEER,
+            "withdrawn_at": "2026-12-29T10:00:00Z",
+        }
+    ]
+    await _emit(setup_entry, "state", {"edge": "connected"})
+    await _wait_for(lambda: not runtime.device_sync_allowed)
+    await hass.async_block_till_done()
+    assert runtime.device_sync is False
+    # Staying connected doesn't re-read them.
+    reads = len([c for c in mock_service.mock_calls if "/enrollments" in str(c[1])])
+    await _emit(setup_entry, "state", {"edge": "connected"})
+    await hass.async_block_till_done()
+    assert (
+        len([c for c in mock_service.mock_calls if "/enrollments" in str(c[1])])
+        == reads
+    )

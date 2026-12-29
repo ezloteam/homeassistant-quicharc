@@ -605,7 +605,10 @@ async def test_service_peer_token(
     assert token["kind"] == "access_token"
     refresh = hass.auth.async_validate_access_token(token["access_token"])
     assert refresh is not None
-    assert refresh.user.id == hass_admin_user.id
+    # Device sync's own user, not the owner (an administrator).
+    assert refresh.user.id != hass_admin_user.id
+    assert refresh.user.name == "Ezlo device sync"
+    assert not refresh.user.is_admin
     assert refresh.client_name.startswith("Ezlo cloud (QuicHarc ")
 
     # A second request replaces the first token instead of failing.

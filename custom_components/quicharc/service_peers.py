@@ -4,7 +4,8 @@ Each peer has a switch in Home Assistant, an enrollment for the home with the
 quicharc service, and Home Assistant tokens minted on its request through the
 agent (pairing.py). One exists today: integrations-homeassistant, "Ezlo
 device sync". A peer may have its own Home Assistant user (PeerSpec.user_name),
-created at its first token request; device sync gets one in a later release.
+created at its first token request; device sync's is "Ezlo device sync", not
+an administrator.
 
 The same rules hold for every peer (plugin 0.2.39):
 - On: the owner's consent is saved first, at once, then the home is enrolled.
@@ -157,19 +158,59 @@ class PeerAccess:
             )
             return
         async_clear(self._hass, spec.issue_unconfirmed)
-        if not self.enrolled and self.allowed:
-            # Withdrawn elsewhere: the peer's token goes, and turning it on
+        if not self.enrolled and (self.allowed or self.own_user_id):
+            # Withdrawn elsewhere (the owner in an Ezlo app, or support): its
+            # token and user go, the consent is cleared and the switch shows
+            # off. Nothing is re-enrolled and no repair asks; turning it on
             # again happens here, in Home Assistant.
-            _LOGGER.info("%s is no longer enrolled; removing its token", spec.label)
-            runtime.pairing.async_remove_service_token(spec.peer_id)
-            self.withdraw_consent()
+            _LOGGER.info("%s is no longer enrolled; removing its access", spec.label)
+            await self._async_withdrawn_elsewhere()
+        if self.enrolled and self.allowed and spec.user_name:
+            self._retire_token_of_another_user()
+
+    @callback
+    def _retire_token_of_another_user(self) -> None:
+        """Retire a token the peer holds for any user but its own.
+
+        After the update that gives a peer its own user, its token is still
+        the owner's. Retired, it's rejected at once, and the peer asks for a
+        new one, minted for its own user; it has the old one until then.
+        """
+        token_id = self._runtime.data.get("service_tokens", {}).get(self.spec.peer_id)
+        token = self._hass.auth.async_get_refresh_token(token_id) if token_id else None
+        if token is None or token.user.id == self.own_user_id:
+            return
+        _LOGGER.info(
+            "%s's Home Assistant token is for another user; retiring it so it asks "
+            "for one for its own user",
+            self.spec.label,
+        )
+        self._runtime.pairing.async_remove_service_token(self.spec.peer_id)
 
     @callback
     def async_revoked(self) -> None:
-        """The quicharc service revoked the enrollment."""
-        self._runtime.pairing.async_remove_service_token(self.spec.peer_id)
+        """The quicharc service revoked the enrollment (withdrawn elsewhere)."""
         self.enrolled = False
+        # The token and consent go now; the user and the save follow.
+        self._runtime.pairing.async_remove_service_token(self.spec.peer_id)
         self.withdraw_consent()
+        self._runtime.entry.async_create_background_task(
+            self._hass,
+            self._async_withdrawn_elsewhere(),
+            f"quicharc {self.spec.key} revoked",
+        )
+
+    async def _async_withdrawn_elsewhere(self) -> None:
+        """Take the peer's access away after a withdrawal outside Home Assistant."""
+        self._runtime.pairing.async_remove_service_token(self.spec.peer_id)
+        self.withdraw_consent()
+        self._runtime.data.pop(self.spec.pending_key, None)
+        await self.async_remove_user()
+        await self._runtime.store.async_save(self._runtime.data)
+        # A pending "confirm turning off" is moot now.
+        async_clear(self._hass, self.spec.issue_off)
+        async_clear(self._hass, self.spec.issue_unconfirmed)
+        self._runtime.async_notify()
 
     async def async_token_allowed(self) -> bool | None:
         """Whether the peer may get a token now; None when it can't be told.
