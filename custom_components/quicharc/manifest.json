@@ -23,5 +23,5 @@
     "ruamel.yaml>=0.18"
   ],
   "single_config_entry": true,
-  "version": "0.2.42"
+  "version": "0.2.43"
 }

@@ -720,7 +720,7 @@ class QuicHarcRuntime:
                     "quicharc.grant.edges": len(grant.edges),
                 }
             )
-            self._apply_revocations(grant.revocations)
+            self._apply_revocations(grant.revocations, from_grant=True)
             await self.async_push_config()
             await self._async_poll_pairings()
             await self._async_refresh_device_sync()
@@ -744,17 +744,25 @@ class QuicHarcRuntime:
             self.async_notify()
 
     @callback
-    def _apply_revocations(self, revocations: list[dict[str, Any]]) -> None:
+    def _apply_revocations(
+        self, revocations: list[dict[str, Any]], *, from_grant: bool = False
+    ) -> None:
         """Delete Home Assistant tokens of devices and service peers the cloud revoked.
 
         A device revocation names the device id; an enrollment revocation names
-        the service peer, whose token goes and whose sync switch turns off.
+        the service peer, whose token goes at once. Whether the peer is still
+        on is the enrollments' call (read right after), never a revocation's:
+        a revocation carries no time, and the grant keeps listing it after the
+        owner turns the peer on again, which would turn it off at every grant
+        refresh. So the grant's list is used for devices only.
         """
         for revocation in revocations:
             subject = revocation.get("subject")
             if not isinstance(subject, str) or not subject:
                 continue
             if revocation.get("type") == "enrollment":
+                if from_grant:
+                    continue
                 service = SERVICE_PEER_ALIASES.get(subject, subject)
                 if (peer := self.peers.get(service)) is not None:
                     peer.async_revoked()

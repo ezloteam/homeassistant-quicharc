@@ -189,16 +189,13 @@ class PeerAccess:
 
     @callback
     def async_revoked(self) -> None:
-        """The quicharc service revoked the enrollment (withdrawn elsewhere)."""
-        self.enrolled = False
-        # The token and consent go now; the user and the save follow.
+        """The quicharc service revoked the enrollment, just now (the agent's event).
+
+        The token goes at once. The consent, the user and the switch follow
+        the enrollments, which the runtime reads right after: if the peer was
+        turned on again since, it stays on.
+        """
         self._runtime.pairing.async_remove_service_token(self.spec.peer_id)
-        self.withdraw_consent()
-        self._runtime.entry.async_create_background_task(
-            self._hass,
-            self._async_withdrawn_elsewhere(),
-            f"quicharc {self.spec.key} revoked",
-        )
 
     async def _async_withdrawn_elsewhere(self) -> None:
         """Take the peer's access away after a withdrawal outside Home Assistant."""

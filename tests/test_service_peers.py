@@ -234,3 +234,77 @@ async def test_a_withdrawal_while_offline_is_seen_on_reconnect(
         len([c for c in mock_service.mock_calls if "/enrollments" in str(c[1])])
         == reads
     )
+
+
+async def test_an_old_enrollment_revocation_in_the_grant_changes_nothing(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """Withdrawn in an app, then turned on again here: the grant still lists
+    the old enrollment revocation, and must not turn device sync off at every
+    grant refresh (stg 2026-12-30 00:24Z: the "unconfirmed" repair, no token)."""
+    from .harness import AiohttpClientMockResponse
+    from .test_init import API, _grant, _mock_members
+
+    runtime = setup_entry.runtime_data
+    _on(setup_entry, mock_service)
+    await _request_token(hass, setup_entry, "s-1", PEER)
+    await _wait_for(lambda: PEER in runtime.data["service_tokens"])
+    token_id = runtime.data["service_tokens"][PEER]
+    user_id = runtime.data["device_sync_user_id"]
+
+    grant = _grant()
+    grant["revocations"] = [
+        {
+            "id": "r-1",
+            "type": "enrollment",
+            "home_id": HOME_ID,
+            "subject": PEER,
+            "revoked_at": "2026-12-29T18:24:09Z",
+        }
+    ]
+    enrollments = mock_service.enrollments
+
+    async def list_enrollments(method, url, data):
+        return AiohttpClientMockResponse(
+            method, url, json={"enrollments": list(enrollments)}
+        )
+
+    # The mocker answers with the first match: replace them all.
+    mock_service.clear_requests()
+    mock_service.post(f"{API}/homes/{HOME_ID}/grant", json=grant)
+    mock_service.get(
+        f"{API}/homes/{HOME_ID}/devices?state=pending", json={"pairings": []}
+    )
+    mock_service.get(f"{API}/homes/{HOME_ID}/enrollments", side_effect=list_enrollments)
+    _mock_members(mock_service)
+    await runtime.async_refresh_config()
+    assert [c for c in mock_service.mock_calls if str(c[1]).endswith("/grant")]
+    await hass.async_block_till_done()
+
+    assert runtime.device_sync_allowed
+    assert runtime.data["service_tokens"][PEER] == token_id
+    assert hass.auth.async_get_refresh_token(token_id) is not None
+    assert runtime.data["device_sync_user_id"] == user_id
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "device_sync_unconfirmed") is None
+
+
+async def test_a_revoked_event_after_turning_on_again_keeps_it_on(
+    hass: HomeAssistant, setup_entry, mock_service: AiohttpClientMocker
+) -> None:
+    """A revoked event the enrollments don't confirm (already turned on again)
+    costs the token only: the peer asks again and gets one."""
+    runtime = setup_entry.runtime_data
+    _on(setup_entry, mock_service)
+    await _request_token(hass, setup_entry, "s-2", PEER)
+    await _wait_for(lambda: PEER in runtime.data["service_tokens"])
+    old = runtime.data["service_tokens"][PEER]
+
+    await _emit(setup_entry, "revoked", {"device_id": PEER, "type": "enrollment"})
+    await _wait_for(lambda: PEER not in runtime.data["service_tokens"])
+    await hass.async_block_till_done()
+    assert hass.auth.async_get_refresh_token(old) is None
+    assert runtime.device_sync_allowed
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "device_sync_unconfirmed") is None
+
+    answer = await _request_token(hass, setup_entry, "s-3", PEER)
+    assert answer["token"]["ha_user_id"] == runtime.data["device_sync_user_id"]

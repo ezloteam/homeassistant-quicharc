@@ -1184,6 +1184,8 @@ async def test_enrollment_revocation_deletes_service_token(
     )
     token_id = runtime.data["service_tokens"]["integrations-homeassistant"]
     runtime.device_sync = True
+    # Withdrawn in the cloud: the enrollments, read after the event, say so.
+    mock_service.enrollments.clear()
     await _emit(
         setup_entry,
         "revoked",
@@ -1193,8 +1195,8 @@ async def test_enrollment_revocation_deletes_service_token(
         lambda: "integrations-homeassistant" not in runtime.data["service_tokens"]
     )
     assert hass.auth.async_get_refresh_token(token_id) is None
+    await _wait_for(lambda: not runtime.device_sync_allowed)
     assert runtime.device_sync is False
-    assert not runtime.device_sync_allowed
 
 
 async def test_repairing_a_device_keeps_one_token(
