@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Final
+from typing import Any, Final
 
 from homeassistant.core import (
     HomeAssistant,
@@ -140,14 +140,28 @@ async def _async_update_area(hass: HomeAssistant, call: ServiceCall) -> ServiceR
 
 
 class _AutomationEditor:
-    """Home Assistant's automation editor, used outside its admin-only view."""
+    """Home Assistant's automation editor, used outside its admin-only view.
 
-    def __init__(self) -> None:
+    Home Assistant 2027.1 has a config editor of its own
+    (automation.async_get_config_editor, the one its view uses: the same
+    validation, file, lock, reload after a save and entity removal after a
+    delete). Older releases only have the view's internals, used as before.
+    """
+
+    def __init__(self, hass: HomeAssistant) -> None:
         # Imported here: the config integration is loaded by the time a
         # service is called, and isn't needed before.
-        from homeassistant.components.automation import (
-            DOMAIN as AUTOMATION_DOMAIN,
-        )
+        from homeassistant.components import automation
+
+        self.hass = hass
+        self.core = None
+        self.invalid: tuple[type[Exception], ...] = (vol.Invalid, HomeAssistantError)
+        if (
+            get_editor := getattr(automation, "async_get_config_editor", None)
+        ) is not None:
+            self.core = get_editor(hass)
+            self.invalid += _validation_errors()
+            return
         from homeassistant.components.automation.config import (
             async_validate_config_item,
         )
@@ -157,11 +171,11 @@ class _AutomationEditor:
         )
         from homeassistant.config import AUTOMATION_CONFIG_PATH
 
-        self.domain = AUTOMATION_DOMAIN
+        self.domain = automation.DOMAIN
         self.validate = async_validate_config_item
         self.write = view._write
         self.view = EditAutomationConfigView(
-            AUTOMATION_DOMAIN,
+            automation.DOMAIN,
             "config",
             AUTOMATION_CONFIG_PATH,
             cv.string,
@@ -170,6 +184,64 @@ class _AutomationEditor:
         # Serialises this service's edits, as the view's own lock does its.
         self.lock = asyncio.Lock()
 
+    async def async_get(self, key: str) -> dict[str, Any] | None:
+        if self.core is not None:
+            return await self.core.async_get(key)
+        async with self.lock:
+            current = await self.view.read_config(self.hass)
+            return self.view._get_value(self.hass, current, key)
+
+    async def async_save(self, key: str, config: dict[str, Any]) -> None:
+        try:
+            if self.core is not None:
+                await self.core.async_save(key, config)
+                return
+            async with self.lock:
+                current = await self.view.read_config(self.hass)
+                await self.validate(self.hass, key, config)
+                self.view._write_value(self.hass, current, key, config)
+                await self.hass.async_add_executor_job(
+                    self.write, self.hass.config.path(self.view.path), current
+                )
+        except self.invalid as err:
+            raise _refused(f"Message malformed: {err}") from err
+        await self.hass.services.async_call(self.domain, "reload", {"id": key})
+
+    async def async_delete(self, key: str) -> bool:
+        """Delete it; False when there's no such automation."""
+        if self.core is not None:
+            return await self.core.async_delete(key) is not None
+        async with self.lock:
+            current = await self.view.read_config(self.hass)
+            if self.view._get_value(self.hass, current, key) is None:
+                return False
+            self.view._delete_value(self.hass, current, key)
+            await self.hass.async_add_executor_job(
+                self.write, self.hass.config.path(self.view.path), current
+            )
+        entities = er.async_get(self.hass)
+        if entity_id := entities.async_get_entity_id(self.domain, self.domain, key):
+            entities.async_remove(entity_id)
+        return True
+
+
+def _validation_errors() -> tuple[type[Exception], ...]:
+    """The errors Home Assistant 2027.1's editor refuses a config with."""
+    errors: list[type[Exception]] = []
+    try:
+        import probatio
+
+        errors.append(probatio.Invalid)
+    except ImportError:
+        pass
+    try:
+        from homeassistant.helpers.validation_errors import ValidationErrors
+
+        errors.append(ValidationErrors)
+    except ImportError:
+        pass
+    return tuple(errors)
+
 
 async def _async_automation_config(
     hass: HomeAssistant, call: ServiceCall, editor: _AutomationEditor
@@ -177,32 +249,14 @@ async def _async_automation_config(
     caller = await _async_check_caller(hass, call)
     action = call.data["action"]
     key = call.data["id"]
-    view = editor.view
-    path = hass.config.path(view.path)
-    async with editor.lock:
-        current = await view.read_config(hass)
-        if action == "get":
-            if (value := view._get_value(hass, current, key)) is None:
-                raise _unknown(f"automation {key}")
-            return {"config": value}
-        if action == "save":
-            config = call.data["config"]
-            try:
-                await editor.validate(hass, key, config)
-            except (vol.Invalid, HomeAssistantError) as err:
-                raise _refused(f"Message malformed: {err}") from err
-            view._write_value(hass, current, key, config)
-        else:
-            if view._get_value(hass, current, key) is None:
-                raise _unknown(f"automation {key}")
-            view._delete_value(hass, current, key)
-        await hass.async_add_executor_job(editor.write, path, current)
+    if action == "get":
+        if (value := await editor.async_get(key)) is None:
+            raise _unknown(f"automation {key}")
+        return {"config": value}
     if action == "save":
-        await hass.services.async_call(editor.domain, "reload", {"id": key})
-    else:
-        entities = er.async_get(hass)
-        if entity_id := entities.async_get_entity_id(editor.domain, editor.domain, key):
-            entities.async_remove(entity_id)
+        await editor.async_save(key, call.data["config"])
+    elif not await editor.async_delete(key):
+        raise _unknown(f"automation {key}")
     _LOGGER.info("Automation %s: %s for user %s", key, action, caller)
     return {"result": "ok"}
 
@@ -217,7 +271,7 @@ def async_register_admin_services(hass: HomeAssistant) -> None:
 
     async def automation_config(call: ServiceCall) -> ServiceResponse:
         if not editor:
-            editor.append(_AutomationEditor())
+            editor.append(_AutomationEditor(hass))
         return await _async_automation_config(hass, call, editor[0])
 
     hass.services.async_register(

@@ -56,10 +56,12 @@
       "settings": {
         "data": {
           "auto_approve_owner": "Approve my own devices automatically",
-          "edit_http_config": "Check and fix the HTTP configuration now"
+          "edit_http_config": "Check and fix the HTTP configuration now",
+          "auto_update": "Install QuicHarc updates automatically"
         },
         "data_description": {
-          "auto_approve_owner": "Off by default: each new device waits for your approval under Settings > Repairs. When on, devices signed in with the Ezlo account that set up QuicHarc are paired as the owner's Home Assistant user without asking."
+          "auto_approve_owner": "Off by default: each new device waits for your approval under Settings > Repairs. When on, devices signed in with the Ezlo account that set up QuicHarc are paired as the owner's Home Assistant user without asking.",
+          "auto_update": "When a new QuicHarc release is out, install it and restart Home Assistant without asking. Off: it shows in Settings > Updates for you to install."
         }
       },
       "share": {
@@ -424,6 +426,17 @@
           "cannot_connect": "Couldn't reach the QuicHarc service. Try again in a moment."
         }
       }
+    },
+    "update_restart": {
+      "title": "Restart Home Assistant to finish updating QuicHarc",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Restart Home Assistant",
+            "description": "QuicHarc {version} is installed. It runs after Home Assistant restarts; until then, the version before it keeps running. Submit to restart Home Assistant now."
+          }
+        }
+      }
     }
   },
   "exceptions": {
@@ -586,6 +599,10 @@
           "description": "The automation's configuration, to save."
         }
       }
+    },
+    "roll_back_update": {
+      "name": "Go back to the previous QuicHarc",
+      "description": "Puts back the QuicHarc version an update replaced. It runs after Home Assistant restarts."
     }
   }
 }

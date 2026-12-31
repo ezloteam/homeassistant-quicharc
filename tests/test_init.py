@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from custom_components.quicharc import updater
 from custom_components.quicharc.agent_binary import AgentBinary
 from custom_components.quicharc.agent_client import AgentRequestError
 from custom_components.quicharc.const import (
@@ -27,6 +28,7 @@ from custom_components.quicharc.const import (
     ISSUE_IDENTITY_CONFLICT,
     ISSUE_SUBSCRIPTION_LAPSED,
     ISSUE_SUBSCRIPTION_REQUIRED,
+    VERSION,
 )
 from homeassistant.components.web_rtc import async_get_ice_servers
 from homeassistant.config_entries import ConfigEntryState
@@ -173,6 +175,12 @@ def mock_service(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
         f"{API}/homes/{HOME_ID}/enrollments", side_effect=list_enrollments
     )
     _mock_members(aioclient_mock)
+    # QuicHarc's own update check: the running version is the latest.
+    aioclient_mock.get(
+        updater.LATEST_URL,
+        status=302,
+        headers={"Location": updater.RELEASE_URL.format(version=VERSION)},
+    )
     return aioclient_mock
 
 
@@ -283,7 +291,19 @@ async def setup_entry(
     entry.add_to_hass(hass)
     wrapper = _fake_agent_wrapper(tmp_path)
     assert await async_setup_component(hass, "web_rtc", {})
-    with patch.object(AgentBinary, "async_ensure", AsyncMock(return_value=wrapper)):
+    # The update entity works on a copy, never on this checkout.
+    components = tmp_path / "custom_components"
+    (components / "quicharc").mkdir(parents=True)
+    (components / "quicharc" / "manifest.json").write_text(
+        json.dumps({"domain": DOMAIN, "version": VERSION})
+    )
+    with (
+        patch.object(AgentBinary, "async_ensure", AsyncMock(return_value=wrapper)),
+        patch(
+            "custom_components.quicharc.update.custom_components_dir",
+            return_value=components,
+        ),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         runtime = entry.runtime_data

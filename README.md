@@ -21,6 +21,14 @@ Remote access to your Home Assistant through your Ezlo account. The QuicHarc app
 
 By hand: copy `custom_components/quicharc` into your Home Assistant `config/custom_components/` and restart.
 
+### Updates
+
+Installed with the Marketplace or HACS, QuicHarc is updated there. Installed any other way (by hand, or by an Ezlo app through Home Assistant's Downloader), QuicHarc updates itself: **Settings → Updates** shows **QuicHarc** when a new release is out. It checks GitHub at start and every 6 hours, and offers only full releases, never a pre-release, never an older version, and never one that needs a newer Home Assistant than yours.
+
+Installing downloads the release from GitHub over HTTPS and checks it completely before anything changes. Then it swaps the new version in as one step, so a failed or interrupted download leaves the running version as it was. The version it replaced stays next to it as `custom_components/quicharc.previous`. The new version runs after Home Assistant restarts, and a repair offers the restart. To go back, call `quicharc.roll_back_update` and restart.
+
+With **Install QuicHarc updates automatically** on (in QuicHarc's settings; off unless an Ezlo app turned it on), a new release is installed as soon as it's found. Home Assistant then restarts in the night, at a random time between 03:00 and 05:00 in its own time zone. If Ezlo is about to stop accepting the running version (within a day) or already has, it restarts right away. Either way you get a notification.
+
 ## Setup
 
 **Settings → Devices & services → Add integration → QuicHarc**:

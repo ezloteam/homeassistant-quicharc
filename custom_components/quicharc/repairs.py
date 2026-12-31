@@ -21,6 +21,7 @@ from .const import (
     ISSUE_IDENTITY_CONFLICT,
     ISSUE_PAIRING_PREFIX,
     ISSUE_RESTART_REQUIRED,
+    ISSUE_UPDATE_RESTART,
 )
 from .otel import async_get_telemetry
 from .pairing import PairingError, request_placeholders
@@ -96,7 +97,7 @@ class PairingRepairFlow(RepairsFlow):
 
 
 class RestartRepairFlow(ConfirmRepairFlow):
-    """Restart Home Assistant so the HTTP configuration takes effect."""
+    """Restart Home Assistant so a change takes effect (HTTP settings, an update)."""
 
     async def async_step_confirm(
         self, user_input: dict[str, str] | None = None
@@ -237,7 +238,7 @@ async def async_create_fix_flow(
     """Return the fix flow for an issue."""
     if issue_id.startswith(ISSUE_PAIRING_PREFIX):
         return PairingRepairFlow(issue_id.removeprefix(ISSUE_PAIRING_PREFIX))
-    if issue_id == ISSUE_RESTART_REQUIRED:
+    if issue_id in (ISSUE_RESTART_REQUIRED, ISSUE_UPDATE_RESTART):
         return RestartRepairFlow()
     if issue_id == ISSUE_IDENTITY_CONFLICT:
         return IdentityConflictRepairFlow()

@@ -12,7 +12,14 @@ from aiohttp import ClientError, ClientResponseError
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME, EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
@@ -77,6 +84,7 @@ PLATFORMS: list[Platform] = [
     Platform.EVENT,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.UPDATE,
 ]
 # Set up from the UI; the only YAML is a developer switch to Ezlo staging.
 CONFIG_SCHEMA = vol.Schema(
@@ -97,6 +105,7 @@ type QuicHarcConfigEntry = ConfigEntry[QuicHarcRuntime]
 SERVICE_APPROVE = "approve_device"
 SERVICE_DENY = "deny_device"
 SERVICE_REVOKE = "revoke_device"
+SERVICE_ROLL_BACK_UPDATE = "roll_back_update"
 APPROVE_WAIT = "wait"
 MAX_APPROVE_WAIT = 60
 
@@ -460,4 +469,19 @@ def _async_register_services(hass: HomeAssistant) -> None:
         SERVICE_REVOKE,
         revoke,
         schema=vol.Schema({vol.Required("device_id"): cv.string}),
+    )
+
+    async def roll_back_update(call: ServiceCall) -> ServiceResponse:
+        from .update import async_roll_back
+
+        return {"version": await async_roll_back(hass)}
+
+    # Puts quicharc.previous back after an update; it runs after a restart.
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_ROLL_BACK_UPDATE,
+        roll_back_update,
+        schema=vol.Schema({}),
+        supports_response=SupportsResponse.OPTIONAL,
     )

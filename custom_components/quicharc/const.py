@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Final
 
 DOMAIN: Final = "quicharc"
-VERSION: Final = "0.2.43"
+VERSION: Final = "0.2.44"
 
 EVENT_NOTIFICATION: Final = "quicharc_notification"
 
@@ -33,6 +33,9 @@ HTTP_LATER: Final = "later"
 HTTP_SKIP: Final = "skip"
 CONF_WEB_ACCESS: Final = "web_access"
 CONF_AUTO_APPROVE_OWNER: Final = "auto_approve_owner"
+# Install QuicHarc updates without asking, and restart (off by default; the
+# Ezlo apps turn it on for homes they set up).
+CONF_AUTO_UPDATE: Final = "auto_update"
 # Whether browsers must pass the Ezlo sign-in gate (quicharc 3ed9964); off by
 # default. Mirrors the service's home setting, like CONF_WEB_ACCESS.
 CONF_GATE_REQUIRED: Final = "gate_required"
@@ -83,6 +86,8 @@ ISSUE_DEVICE_SYNC_OFF: Final = "device_sync_off"
 # restart.
 ISSUE_DEVICE_SYNC_UNCONFIRMED: Final = "device_sync_unconfirmed"
 ISSUE_RESTART_REQUIRED: Final = "restart_required"
+# QuicHarc installed an update of itself; it runs after a restart.
+ISSUE_UPDATE_RESTART: Final = "update_restart"
 ISSUE_HTTP_CONFIG_MANUAL: Final = "http_config_manual"
 # The account had remote access and lost it; subscription_required when it
 # never had it (or the service doesn't say).

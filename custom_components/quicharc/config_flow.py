@@ -25,6 +25,7 @@ from homeassistant.setup import async_setup_component
 from . import http_config, http_store, identity
 from .const import (
     CONF_AUTO_APPROVE_OWNER,
+    CONF_AUTO_UPDATE,
     CONF_EDIT_HTTP_CONFIG,
     CONF_ENVIRONMENT,
     CONF_EZLO_USER_EMAIL,
@@ -363,6 +364,10 @@ class QuicHarcOptionsFlow(SharingStepsMixin, DomainStepsMixin, OptionsFlow):
                         default=self.config_entry.options.get(
                             CONF_AUTO_APPROVE_OWNER, False
                         ),
+                    ): BooleanSelector(),
+                    vol.Required(
+                        CONF_AUTO_UPDATE,
+                        default=self.config_entry.options.get(CONF_AUTO_UPDATE, False),
                     ): BooleanSelector(),
                     vol.Required(
                         CONF_EDIT_HTTP_CONFIG, default=False

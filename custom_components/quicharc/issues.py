@@ -23,6 +23,7 @@ from .const import (
     ISSUE_SUBSCRIPTION_REQUIRED,
     ISSUE_TRIAL_ENDING,
     ISSUE_UNSUPPORTED_ARCH,
+    ISSUE_UPDATE_RESTART,
 )
 from .otel import get_telemetry
 from .otel.otlp import MetricPoint
@@ -43,6 +44,7 @@ KINDS = (
     ISSUE_IDENTITY_CONFLICT,
     ISSUE_DOMAIN_BROKEN,
     ISSUE_TRIAL_ENDING,
+    ISSUE_UPDATE_RESTART,
     "pairing_request",
 )
 

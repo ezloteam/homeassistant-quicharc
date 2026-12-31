@@ -83,3 +83,5 @@ automation_config:
     config:
       selector:
         object:
+
+roll_back_update: {}

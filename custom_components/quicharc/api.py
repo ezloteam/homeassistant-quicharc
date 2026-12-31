@@ -170,6 +170,10 @@ class HomeGrant:
     gate_required: bool = False
     # The agent version the service recommends, when this one is older.
     recommended_agent_version: str | None = None
+    # A raised minimum agent version the service has scheduled, and when it
+    # starts refusing this one (426 update_required) for being below it.
+    agent_minimum_version: str | None = None
+    agent_minimum_enforced_at: datetime | None = None
     # The home's own domain, when it has one.
     domain: CustomDomain | None = None
     # The account's free first year of remote access, and when it ends.
@@ -203,6 +207,12 @@ class HomeGrant:
                 if isinstance(data.get("agent_update"), dict)
                 else None
             ),
+            agent_minimum_version=_version(
+                (data.get("agent_update") or {}).get("minimum_version")
+                if isinstance(data.get("agent_update"), dict)
+                else None
+            ),
+            agent_minimum_enforced_at=_enforced_at(data.get("agent_update")),
         )
 
 
@@ -325,6 +335,16 @@ class CustomDomain:
             if self.certificate_not_after
             else None,
         }
+
+
+def _enforced_at(agent_update: Any) -> datetime | None:
+    """When a scheduled minimum agent version is enforced, if one is."""
+    if not isinstance(agent_update, dict) or not agent_update.get("minimum_version"):
+        return None
+    try:
+        return _parse_time(agent_update["enforced_at"])
+    except KeyError, TypeError, ValueError:
+        return None
 
 
 def _custom_domain(value: Any) -> CustomDomain | None:
